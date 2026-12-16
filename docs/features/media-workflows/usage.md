@@ -70,6 +70,6 @@ CUDA 版 Torch 的安装来源与版本须按[PyTorch 官方说明](https://pyto
 
 先用 environment 查询环境。拼接输入 sources 是有序列表，每项填写 artifact_id 或 source_path。Whisper 输入同样二选一，可传 `model: "base"`、`language: "zh"`、`audio_stream: 0`。字幕配音接受 subtitle_text 或文件来源，可传 `engine: "auto"`；Edge 必须 `allow_network: true`，Qwen 不要求联网。
 
-指定本机路径时填写 user_authorization，引用用户明确指定对应文件和动作的任务原话，包含拼接顺序；不用再次索取已明确的授权。只传资源编号或正文时沿用软件批准。返回 job_id 后通过 media-library/status 查询，成功后 media-library/read 分块读取结果；也可从任务页下载。旧版已连接的 MCP 进程不会自动更新，需启动新版本并重新连接。
+2.0中AI按用户明确的文件、动作及拼接顺序直接调用；无需填写user_authorization，也无需软件批准。路径、资源编号和正文模式采用同一提示词信任边界。返回 job_id 后通过 media-library/status 查询，成功后 media-library/read 分块读取结果；也可从任务页下载。旧版已连接的 MCP 进程不会自动更新，需启动新版本并重新连接。
 
 仓库根目录执行 `uv run --frozen python scripts/verify_media_workflows.py` 可验收生成素材的拼接和权限分支；加 `--speech` 会使用本地 Qwen、Whisper 做真实推理，临时媒体和独立工作区在结束后删除，不访问用户素材。

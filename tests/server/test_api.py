@@ -32,11 +32,11 @@ def test_bootstrap_origin_host_and_session_boundaries(client: TestClient) -> Non
 def test_catalog_contract_and_real_operation(authenticated: TestClient) -> None:
     response = authenticated.get("/api/v1/tools?limit=1")
     entry = response.json()["items"][0]
-    assert entry["manifest"]["tool_id"] == "json-formatter"
-    assert entry["available_operations"] == ["format"]
+    assert entry["manifest"]["tool_id"] == "authenticator"
+    assert entry["available_operations"] == ["manage"]
     assert entry["status"] == "available"
-    assert len(authenticated.get("/api/v1/tools?cursor=1").json()["items"]) == 10
-    assert authenticated.get("/api/v1/tools?cursor=11").json()["items"] == []
+    assert len(authenticated.get("/api/v1/tools?cursor=1").json()["items"]) == 14
+    assert authenticated.get("/api/v1/tools?cursor=15").json()["items"] == []
     assert authenticated.get("/api/v1/tools?limit=101").status_code == 422
     capabilities = authenticated.get("/api/v1/capabilities").json()
     assert capabilities["jobs_supported"] is True
@@ -117,7 +117,7 @@ def test_disabled_tool_and_unknown_routes(tmp_path: Path) -> None:
     with TestClient(create_app(settings), base_url="http://127.0.0.1:8000") as client:
         response = client.post("/api/v1/session", headers={"Origin": "http://127.0.0.1:8000"})
         client.headers["X-CSRF-Token"] = response.json()["csrf_token"]
-        assert client.get("/api/v1/tools").json()["items"][0]["status"] == "disabled"
+        assert client.get("/api/v1/tools/json-formatter").json()["status"] == "disabled"
         assert client.post(EXECUTE, json={"parameters": {"text": "{}"}}).status_code == 503
         assert client.get("/health/ready").status_code == 200
         assert client.get("/api/v1/missing").status_code == 404

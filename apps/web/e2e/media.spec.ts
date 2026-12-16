@@ -90,15 +90,9 @@ test('三种媒体完成导入、编辑、预览、下载，并在任务页保�
     });
     if (kind === 'image') {
       await expect(result.locator('img')).toHaveJSProperty('naturalWidth', 160);
-      await page
-        .getByRole('button', { name: '提供给 AI 使用', exact: true })
-        .click();
       await expect(page.getByLabel('文件编号（可复制给 AI）')).toHaveValue(
         /^[a-f0-9]{32}$/,
       );
-      await page
-        .getByRole('button', { name: '停止向 AI 共享', exact: true })
-        .click();
     } else
       await expect(
         result.locator(kind === 'video' ? 'video' : 'audio'),

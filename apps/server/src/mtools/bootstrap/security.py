@@ -98,6 +98,9 @@ class SecurityMiddleware:
                     ):
                         raise AppError(403, "CSRF_FAILED", "安全校验失败，请重新连接")
             if method not in ("GET", "HEAD", "OPTIONS"):
+                if path == "/api/v1/tools/credential-vault/operations/manage/execute":
+                    await self.app(scope, receive, secure_send)
+                    return
                 if path == "/api/v1/artifacts/upload" and method == "POST":
                     received = 0
 

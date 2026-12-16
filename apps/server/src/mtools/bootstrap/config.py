@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     port: int = Field(default=8000, ge=1, le=65535)
     mode: RunMode = "source-web"
     data_dir: Path = Field(default_factory=lambda: user_data_path("MTools", appauthor=False))
+    yovoice_home: Path | None = None
+    authenticator_data_dir: Path | None = None
+    credential_vault_data_dir: Path | None = None
     web_dir: Path = Path(__file__).resolve().parents[4] / "web" / "dist"
     allowed_hosts: list[str] = ["127.0.0.1", "localhost", "[::1]"]
     allowed_origins: list[str] = ["http://127.0.0.1:8000", "http://localhost:8000"]

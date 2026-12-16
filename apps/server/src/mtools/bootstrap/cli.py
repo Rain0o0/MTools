@@ -42,13 +42,21 @@ def main() -> None:
         logger = create_logger(
             settings.data_dir / "logs", settings.log_max_bytes, settings.log_backup_count
         )
-        media = MediaWorkspace(settings.data_dir, settings.media_retention_hours, logger)
+        media = MediaWorkspace(
+            settings.data_dir,
+            settings.media_retention_hours,
+            logger,
+            yovoice_home=settings.yovoice_home,
+        )
         media.start()
+        from mtools.tools.tool_lan_transfer.service import create_lan_service
+
+        lan = create_lan_service(media)
         try:
-            asyncio.run(
-                serve_stdio(ToolRuntime(assemble_tools(settings, media), logger, media.authorize))
-            )
+            asyncio.run(serve_stdio(ToolRuntime(assemble_tools(settings, media, lan), logger)))
         finally:
+            if lan:
+                lan.close()
             media.close()
             for handler in logger.handlers:
                 handler.close()

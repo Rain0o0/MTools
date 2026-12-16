@@ -1,6 +1,8 @@
 // Generated from openapi.json by scripts/generate-validators.mjs. Do not edit.
 import type { ValidateFunction } from 'ajv';
 import type { components } from './api';
+export const AuthResult: ValidateFunction<components['schemas']['AuthResult']>;
+export const VaultResult: ValidateFunction<components['schemas']['VaultResult']>;
 export const Catalog: ValidateFunction<components['schemas']['Catalog']>;
 export const CatalogEntry: ValidateFunction<components['schemas']['CatalogEntry']>;
 export const Capabilities: ValidateFunction<components['schemas']['Capabilities']>;
@@ -19,6 +21,8 @@ export const Artifact: ValidateFunction<components['schemas']['Artifact']>;
 export const ArtifactList: ValidateFunction<components['schemas']['ArtifactList']>;
 export const Job: ValidateFunction<components['schemas']['Job']>;
 export const JobList: ValidateFunction<components['schemas']['JobList']>;
-export const ApprovalList: ValidateFunction<components['schemas']['ApprovalList']>;
 export const MediaEnvironment: ValidateFunction<components['schemas']['MediaEnvironment']>;
 export const SpeechEnvironment: ValidateFunction<components['schemas']['SpeechEnvironment']>;
+export const StudioEnvironment: ValidateFunction<components['schemas']['StudioEnvironment']>;
+export const LanFile: ValidateFunction<components['schemas']['LanFile']>;
+export const LanTransfer: ValidateFunction<components['schemas']['LanTransfer']>;

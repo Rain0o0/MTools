@@ -1,8 +1,6 @@
 import json
 import logging
-from collections.abc import Callable
 from typing import Literal
-from uuid import uuid4
 
 from anyio import CapacityLimiter, fail_after, to_thread
 from pydantic import BaseModel, ValidationError
@@ -19,12 +17,10 @@ class ToolRuntime:
         self,
         registry: ToolRegistry,
         logger: logging.Logger,
-        authorize: Callable[[str, str, dict[str, object]], None] | None = None,
     ) -> None:
         self.registry, self.logger = registry, logger
         self.limiter = CapacityLimiter(4)
-        self.authorize = authorize
-        self.ai_actor = f"ai:{uuid4().hex}"
+        self.ai_actor = "ai:local"
 
     async def execute(
         self,
@@ -41,14 +37,11 @@ class ToolRuntime:
             for item in self.registry.tools[tool_id].manifest.operations
             if item.operation_id == operation_id
         )
-        if source == "ai" and metadata.effects != "read-only" and self.authorize is None:
-            raise AppError(
-                403, "AI_APPROVAL_REQUIRED", "此操作需要在软件中完成授权后才能由 AI 执行"
-            )
         try:
-            budget = min(1_048_576, metadata.max_input_bytes)
-            if len(json.dumps(arguments, ensure_ascii=False).encode("utf-8")) > budget:
-                raise AppError(413, "REQUEST_TOO_LARGE", "输入内容过大，请减少后重试")
+            if metadata.max_input_bytes is not None:
+                budget = min(1_048_576, metadata.max_input_bytes)
+                if len(json.dumps(arguments, ensure_ascii=False).encode("utf-8")) > budget:
+                    raise AppError(413, "REQUEST_TOO_LARGE", "输入内容过大，请减少后重试")
             parameters = handler.input_model.model_validate(arguments)
         except (ValidationError, ValueError, TypeError, UnicodeError) as exc:
             raise AppError(
@@ -66,34 +59,6 @@ class ToolRuntime:
         identity = owner or (self.ai_actor if source == "ai" else "ui:test")
         token = actor.set(identity)
         try:
-            conversation_consent = (
-                metadata.ai_authorization == "conversation"
-                and bool(
-                    getattr(parameters, "source_path", None)
-                    or getattr(parameters, "overlay_source_path", None)
-                    or any(
-                        getattr(item, "source_path", None)
-                        for item in getattr(parameters, "sources", [])
-                    )
-                    or any(
-                        getattr(item, "source_path", None)
-                        for item in getattr(parameters, "watermarks", [])
-                    )
-                )
-                and bool(getattr(parameters, "user_authorization", None))
-            )
-            if (
-                source == "ai"
-                and metadata.effects != "read-only"
-                and self.authorize
-                and not conversation_consent
-            ):
-                await to_thread.run_sync(
-                    self.authorize,
-                    identity,
-                    f"{tool_id}/{operation_id}",
-                    parameters.model_dump(mode="json"),
-                )
             with fail_after(metadata.timeout_seconds):
                 async with self.limiter:
                     result = await to_thread.run_sync(handler, parameters, abandon_on_cancel=True)

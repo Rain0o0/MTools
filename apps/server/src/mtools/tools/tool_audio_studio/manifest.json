@@ -1,0 +1,62 @@
+{
+  "manifest_version": 1,
+  "tool_id": "audio-studio",
+  "version": "1.0.0",
+  "name": "音频创作",
+  "description": "本地设计声音、参考配音、生成游戏音效与音乐，管理可选内核和模型。",
+  "category": "媒体工具",
+  "tags": [
+    "音效",
+    "配音",
+    "音色",
+    "音乐",
+    "YoVoice"
+  ],
+  "execution_target": "backend",
+  "supported_modes": [
+    "desktop",
+    "source-web",
+    "docker-web"
+  ],
+  "required_capabilities": [],
+  "dependencies": [],
+  "operations": [
+    {
+      "operation_id": "run",
+      "title": "音频创作与模型安装",
+      "description": "仅在用户明确要求时提交任务。action=generate，model 取 environment 返回的已安装 ID，text 为台词或英文音乐/音效描述，参考声音使用已授权音频 artifact_id 并明确 voice_consent；style 为演绎描述。setup + backend 或 download + model 需用户明确要求联网安装并传 allow_network=true，不自动下载。用 media-library/status 查询，生成的 WAV 通过 read 读取。",
+      "effects": "external",
+      "ai_authorization": "prompt",
+      "ai_callable": true,
+      "contract_version": 1,
+      "input_schema": "#/components/schemas/StudioTask",
+      "output_schema": "#/components/schemas/Job",
+      "execution": "job",
+      "cancellable": true,
+      "idempotent": false,
+      "timeout_seconds": 30,
+      "max_input_bytes": 48000
+    },
+    {
+      "operation_id": "environment",
+      "title": "查看音频创作环境",
+      "description": "只读查看本地 YoVoice 内核与精选模型安装状态，不下载。仅按用户明确要求调用。",
+      "effects": "read-only",
+      "ai_callable": true,
+      "contract_version": 1,
+      "input_schema": "#/components/schemas/EmptyParameters",
+      "output_schema": "#/components/schemas/StudioEnvironment",
+      "idempotent": true,
+      "timeout_seconds": 10,
+      "max_input_bytes": 1000,
+      "ai_authorization": "prompt"
+    }
+  ],
+  "ui": {
+    "route": "/tools/audio-studio"
+  },
+  "docs": {
+    "overview": "docs/features/audio-studio/overview.md",
+    "usage": "docs/features/audio-studio/usage.md"
+  }
+}

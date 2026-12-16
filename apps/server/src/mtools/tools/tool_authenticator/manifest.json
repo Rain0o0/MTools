@@ -1,0 +1,46 @@
+{
+  "manifest_version": 1,
+  "tool_id": "authenticator",
+  "version": "1.0.0",
+  "name": "身份验证器",
+  "description": "离线扫描 SVG 和位图二维码，安全管理 TOTP 动态验证码。",
+  "category": "安全工具",
+  "tags": [
+    "TOTP",
+    "SVG",
+    "二维码",
+    "2FA"
+  ],
+  "execution_target": "backend",
+  "supported_modes": [
+    "desktop",
+    "source-web"
+  ],
+  "required_capabilities": [],
+  "dependencies": [],
+  "operations": [
+    {
+      "operation_id": "manage",
+      "title": "管理动态验证码",
+      "description": "action=list 列出账户元信息；scan 导入 image_base64 图片（最多512 KiB，SVG禁用外部资源）；add 导入 TOTP URI；code 按 account_id 获取单个验证码；rename 修改备注；delete 删除指定账户。密钥由 Windows 当前用户 DPAPI 加密，不返回密钥。只在用户明确要求对应操作时调用，不自动读取或导出验证码。",
+      "effects": "destructive",
+      "ai_callable": true,
+      "contract_version": 1,
+      "input_schema": "#/components/schemas/AuthParameters",
+      "output_schema": "#/components/schemas/AuthResult",
+      "execution": "sync",
+      "cancellable": false,
+      "idempotent": false,
+      "timeout_seconds": 15,
+      "max_input_bytes": 720000,
+      "ai_authorization": "prompt"
+    }
+  ],
+  "ui": {
+    "route": "/tools/authenticator"
+  },
+  "docs": {
+    "overview": "docs/features/authenticator/overview.md",
+    "usage": "docs/features/authenticator/usage.md"
+  }
+}

@@ -296,30 +296,15 @@ def test_missing_components_and_unusable_programs(
     assert not MediaProcess().available
 
 
-def test_approval_digest_expiry_actor_replay_and_revoke(tmp_path: Path) -> None:
+def test_trusted_ai_access_and_browser_isolation(tmp_path: Path, samples: dict[str, bytes]) -> None:
     media = MediaWorkspace(tmp_path)
-    parameters: dict[str, object] = {"artifact_id": "a" * 32, "opacity": 1}
-    with pytest.raises(AppError, match="批准"):
-        media.authorize("ai:first", "image-editor/edit", parameters)
-    ticket = media.approvals().items[0]
-    media.decide(ticket.approval_id, True, "ui:user")
+    item = media.save(samples["蓝色.png"], "中文.png", "ui:first")
+    assert media.artifact(item.artifact_id, "ai:local")[0].artifact_id == item.artifact_id
     with pytest.raises(AppError):
-        media.authorize("ai:other", "image-editor/edit", parameters)
-    with pytest.raises(AppError):
-        media.authorize("ai:first", "image-editor/edit", {**parameters, "opacity": 0.5})
-    media.authorize("ai:first", "image-editor/edit", parameters)
-    with pytest.raises(AppError) as reused:
-        media.authorize("ai:first", "image-editor/edit", parameters)
-    assert reused.value.code == "AI_APPROVAL_INVALID"
-    ticket = next(item for item in media.approvals().items if item.actor == "ai:other")
-    media.decide(ticket.approval_id, True, "ui:user")
-    media.decide(ticket.approval_id, False, "ui:user")
-    with pytest.raises(AppError):
-        media.authorize("ai:other", "image-editor/edit", parameters)
-    with media.connect() as db:
-        db.execute("UPDATE approvals SET expires=0")
-    with pytest.raises(AppError):
-        media.decide(ticket.approval_id, True, "ui:user")
+        media.artifact(item.artifact_id, "ui:other")
+    generated = media.save(samples["蓝色.png"], "AI结果.png", "ai:local")
+    assert media.artifact(generated.artifact_id, "ui:first")[0].artifact_id == generated.artifact_id
+    assert item.artifact_id in {entry.artifact_id for entry in media.list_sources("ai:local").items}
 
 
 def test_shared_input_and_real_mcp_media_call(tmp_path: Path, samples: dict[str, bytes]) -> None:
@@ -340,11 +325,6 @@ def test_shared_input_and_real_mcp_media_call(tmp_path: Path, samples: dict[str,
                     "mtools_video_editor__edit_v1",
                     "mtools_audio_editor__edit_v1",
                 } <= discovered
-                denied = await session.call_tool(
-                    "mtools_media_library__read_v1", {"artifact_id": item.artifact_id}
-                )
-                assert denied.isError and "ARTIFACT_NOT_FOUND" in str(denied)
-                media.share(item.artifact_id, True, "ui:user")
                 read = await session.call_tool(
                     "mtools_media_library__read_v1", {"artifact_id": item.artifact_id}
                 )
@@ -357,10 +337,6 @@ def test_shared_input_and_real_mcp_media_call(tmp_path: Path, samples: dict[str,
                     "artifact_id": item.artifact_id,
                     "crop": {"x": 0, "y": 0, "width": 32, "height": 24},
                 }
-                pending = await session.call_tool("mtools_image_editor__edit_v1", arguments)
-                assert pending.isError and "AI_APPROVAL_REQUIRED" in str(pending)
-                ticket = media.approvals().items[0]
-                media.decide(ticket.approval_id, True, "ui:user")
                 called = await session.call_tool("mtools_image_editor__edit_v1", arguments)
                 assert not called.isError and called.structuredContent
                 job_id = called.structuredContent["job_id"]
@@ -376,7 +352,9 @@ def test_shared_input_and_real_mcp_media_call(tmp_path: Path, samples: dict[str,
                 else:
                     raise AssertionError(str(status))
                 assert media.get_job(job_id, "ui:user").status == "succeeded"
-                assert (await session.call_tool("mtools_image_editor__edit_v1", arguments)).isError
+                assert not (
+                    await session.call_tool("mtools_image_editor__edit_v1", arguments)
+                ).isError
 
     asyncio.run(exercise())
 
@@ -467,3 +445,18 @@ def test_process_timeout_cancel_and_probe_output_limit(monkeypatch: pytest.Monke
     with pytest.raises(AppError) as timed_out:
         media.run([sys.executable, "-c", "import time; time.sleep(10)"], threading.Event())
     assert timed_out.value.code == "MEDIA_TIMEOUT" and processes[-1].poll() is not None
+
+
+def test_media_refresh_keeps_lan_operations(authenticated: TestClient) -> None:
+    def lan_operations() -> list[str]:
+        items = authenticated.get("/api/v1/tools").json()["items"]
+        return next(
+            item["available_operations"]
+            for item in items
+            if item["manifest"]["tool_id"] == "lan-transfer"
+        )
+
+    before = lan_operations()
+    assert before
+    assert authenticated.post("/api/v1/media/environment/check").status_code == 200
+    assert lan_operations() == before

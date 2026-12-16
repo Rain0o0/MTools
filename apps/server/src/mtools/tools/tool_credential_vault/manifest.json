@@ -1,0 +1,46 @@
+{
+  "manifest_version": 1,
+  "tool_id": "credential-vault",
+  "version": "1.1.0",
+  "name": "凭据保存",
+  "description": "主密码解锁的加密凭据库，支持文本、文件、图片与跨设备迁移。",
+  "category": "安全工具",
+  "tags": [
+    "凭据",
+    "密码",
+    "保险库"
+  ],
+  "execution_target": "backend",
+  "supported_modes": [
+    "desktop",
+    "source-web",
+    "docker-web"
+  ],
+  "required_capabilities": [],
+  "dependencies": [],
+  "operations": [
+    {
+      "operation_id": "manage",
+      "title": "管理加密凭据",
+      "description": "status 查询初始化状态；create 设置至少12位主密码；add 用公钥加密导入，无需密码且不返回已有数据；unlock 输入统一主密码获取15分钟令牌；list/read/export/update/delete/lock 必须携带本调用方独立解锁令牌。restore 在空库用原主密码恢复加密迁移文件。禁止自动获取密码、读取或导出；仅在用户明确要求时调用。 list 支持 query 按标题/描述子串检索、offset 分页，返回 total 和 next_offset，不检索凭据正文；update 的 preserve_content=true 保留原凭据/附件，仅更新标题、描述、有效期。检索必须独立解锁，索引仅保存在内存。",
+      "effects": "destructive",
+      "ai_callable": true,
+      "contract_version": 1,
+      "input_schema": "#/components/schemas/VaultParameters",
+      "output_schema": "#/components/schemas/VaultResult",
+      "execution": "sync",
+      "cancellable": false,
+      "idempotent": false,
+      "timeout_seconds": 15,
+      "max_input_bytes": null,
+      "ai_authorization": "prompt"
+    }
+  ],
+  "ui": {
+    "route": "/tools/credential-vault"
+  },
+  "docs": {
+    "overview": "docs/features/credential-vault/overview.md",
+    "usage": "docs/features/credential-vault/usage.md"
+  }
+}

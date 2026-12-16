@@ -6,6 +6,8 @@ const api = JSON.parse(
   await readFile(new URL('../openapi.json', import.meta.url), 'utf8'),
 );
 const names = [
+  'AuthResult',
+  'VaultResult',
   'Catalog',
   'CatalogEntry',
   'Capabilities',
@@ -24,9 +26,11 @@ const names = [
   'ArtifactList',
   'Job',
   'JobList',
-  'ApprovalList',
   'MediaEnvironment',
   'SpeechEnvironment',
+  'StudioEnvironment',
+  'LanFile',
+  'LanTransfer',
 ];
 const ajv = new Ajv({
   strict: false,

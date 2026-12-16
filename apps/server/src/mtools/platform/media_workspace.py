@@ -18,11 +18,11 @@ from typing import Any
 from uuid import uuid4
 
 from mtools import __version__
+from mtools.adapters.audio_studio import AudioStudio
 from mtools.adapters.media_process import MAX_FILE, MediaProcess
 from mtools.adapters.media_tasks import SpeechProcess, concatenate
+from mtools.contracts.audio_studio import StudioTask
 from mtools.contracts.media import (
-    Approval,
-    ApprovalList,
     Artifact,
     ArtifactChunk,
     ArtifactList,
@@ -40,7 +40,7 @@ from mtools.platform.invocation import actor
 
 TERMINAL = ("succeeded", "failed", "cancelled", "interrupted")
 MediaParameters = (
-    ImageEdit | VideoEdit | AudioEdit | VideoConcat | SpeechTranscribe | SubtitleSpeech
+    ImageEdit | VideoEdit | AudioEdit | VideoConcat | SpeechTranscribe | SubtitleSpeech | StudioTask
 )
 MEDIA_MODELS: dict[str, type[MediaParameters]] = {
     "image-editor": ImageEdit,
@@ -49,6 +49,7 @@ MEDIA_MODELS: dict[str, type[MediaParameters]] = {
     "video-concat": VideoConcat,
     "speech-transcriber": SpeechTranscribe,
     "subtitle-speaker": SubtitleSpeech,
+    "audio-studio": StudioTask,
 }
 MEDIA_TYPES = {
     "png": "image/png",
@@ -89,10 +90,15 @@ def timestamp(value: float | None = None) -> str:
 
 
 class MediaWorkspace:
-    """管理私有产物、可撤销的单次 AI 授权和单实例持久任务队列。"""
+    """管理私有产物、受信任本机AI资源与单实例持久任务队列。"""
 
     def __init__(
-        self, data_dir: Path, retention_hours: int = 24, logger: logging.Logger | None = None
+        self,
+        data_dir: Path,
+        retention_hours: int = 24,
+        logger: logging.Logger | None = None,
+        *,
+        yovoice_home: Path | None = None,
     ) -> None:
         self.retention_hours = retention_hours
         self.logger = logger
@@ -113,6 +119,12 @@ class MediaWorkspace:
         self.database = self.root / "workspace.sqlite3"
         self.process = MediaProcess(self.root / "video-acceleration.json")
         self.speech = SpeechProcess(data_dir)
+        default_home = (
+            data_dir / "yovoice"
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parents[5] / ".runtime" / "yovoice"
+        )
+        self.studio = AudioStudio(yovoice_home or default_home)
         self.stop = threading.Event()
         self.cancel = threading.Event()
         self.thread: threading.Thread | None = None
@@ -131,15 +143,10 @@ class MediaWorkspace:
                 CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, data TEXT NOT NULL,
                     parameters TEXT NOT NULL, created REAL NOT NULL);
-                CREATE TABLE IF NOT EXISTS approvals (
-                    id TEXT PRIMARY KEY, actor TEXT NOT NULL, operation TEXT NOT NULL,
-                    digest TEXT NOT NULL, summary TEXT NOT NULL, expires REAL NOT NULL,
-                    status TEXT NOT NULL, approver TEXT);
                 CREATE TABLE IF NOT EXISTS reservations (
                     id TEXT PRIMARY KEY, size INTEGER NOT NULL, expires REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner, created);
                 CREATE INDEX IF NOT EXISTS artifacts_owner ON artifacts(owner);
-                CREATE INDEX IF NOT EXISTS approvals_request ON approvals(actor, operation, digest);
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(artifacts)")}
             if "source_path" not in columns:
@@ -176,108 +183,22 @@ class MediaWorkspace:
         return f"{identifier}.{signature}", f"ui:{identifier}"
 
     def visible_owners(self, owner: str) -> list[str]:
-        if not owner.startswith("ui:"):
-            return [owner]
+        """可信本机 AI 可处理同工作区资源；浏览器会话保留彼此隔离并可查看 AI 结果。"""
         with self.connect() as db:
-            rows = db.execute(
-                "SELECT DISTINCT actor FROM approvals WHERE approver=? AND status='used'", (owner,)
-            ).fetchall()
-        return [owner, *(row[0] for row in rows)]
+            rows = db.execute("SELECT owner FROM artifacts UNION SELECT owner FROM jobs").fetchall()
+        visible = {owner}
+        if owner.startswith("ai:"):
+            visible.update(row[0] for row in rows if row[0].startswith(("ui:", "ai:")))
+        elif owner.startswith("ui:"):
+            visible.add("ai:local")
+            visible.update(row[0] for row in rows if row[0].startswith("ai:"))
+        return sorted(visible)
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             yield db
-
-    def authorize(self, owner: str, operation: str, parameters: dict[str, Any]) -> None:
-        canonical = json.dumps(
-            parameters, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        )
-        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        summary = {key: value for key, value in parameters.items() if key != "content_base64"}
-        if "content_base64" in parameters:
-            summary["encoded_length"] = len(parameters["content_base64"])
-        now = time.time()
-        with self.transaction() as db:
-            for key, caption in (
-                ("artifact_id", "source_file_name"),
-                ("overlay_id", "overlay_file_name"),
-            ):
-                if parameters.get(key):
-                    file_row = db.execute(
-                        "SELECT data FROM artifacts WHERE id=?", (parameters[key],)
-                    ).fetchone()
-                    if file_row:
-                        summary[caption] = Artifact.model_validate_json(file_row[0]).name
-            row = db.execute(
-                "SELECT * FROM approvals WHERE actor=? AND operation=? AND digest=? "
-                "AND expires>? ORDER BY expires DESC LIMIT 1",
-                (owner, operation, digest, now),
-            ).fetchone()
-            if row and row["status"] == "approved":
-                db.execute("UPDATE approvals SET status='used' WHERE id=?", (row["id"],))
-                return
-            if row and row["status"] in ("used", "rejected"):
-                raise AppError(
-                    403, "AI_APPROVAL_INVALID", "此请求的授权已使用或被拒绝，请在软件中检查"
-                )
-            if not row:
-                count = db.execute(
-                    "SELECT count(*) FROM approvals WHERE expires>?",
-                    (now,),
-                ).fetchone()[0]
-                if count >= 64:
-                    raise AppError(429, "APPROVAL_LIMIT", "待处理授权过多，请先在软件中处理")
-                db.execute(
-                    "INSERT INTO approvals VALUES (?,?,?,?,?,?,?,NULL)",
-                    (
-                        uuid4().hex,
-                        owner,
-                        operation,
-                        digest,
-                        json.dumps(summary, ensure_ascii=False),
-                        now + 600,
-                        "pending",
-                    ),
-                )
-        raise AppError(
-            403,
-            "AI_APPROVAL_REQUIRED",
-            "请在 MTools 的任务页批准此请求，再用相同参数重试（10 分钟内有效）",
-        )
-
-    def approvals(self) -> ApprovalList:
-        with self.connect() as db:
-            rows = db.execute(
-                "SELECT * FROM approvals WHERE expires>? AND status IN ('pending','approved') "
-                "ORDER BY expires LIMIT 64",
-                (time.time(),),
-            ).fetchall()
-        return ApprovalList(
-            items=[
-                Approval(
-                    approval_id=row["id"],
-                    actor=row["actor"],
-                    operation=row["operation"],
-                    parameters_summary=row["summary"],
-                    expires_at=timestamp(row["expires"]),
-                    status=row["status"],
-                )
-                for row in rows
-            ]
-        )
-
-    def decide(self, approval_id: str, approve: bool, owner: str) -> ApprovalList:
-        with self.transaction() as db:
-            updated = db.execute(
-                "UPDATE approvals SET status=?,approver=? WHERE id=? AND expires>? "
-                "AND status IN ('pending','approved')",
-                ("approved" if approve else "rejected", owner, approval_id, time.time()),
-            ).rowcount
-            if not updated:
-                raise AppError(409, "APPROVAL_EXPIRED", "授权已失效或已处理，请刷新")
-        return self.approvals()
 
     def file_path(self, artifact_id: str, suffix: str) -> Path:
         path = self.files / f"{artifact_id}.{suffix}"
@@ -291,9 +212,7 @@ class MediaWorkspace:
             row = db.execute("SELECT * FROM artifacts WHERE id=?", (artifact_id,)).fetchone()
         if row:
             item = Artifact.model_validate_json(row["data"])
-            if row["owner"] in self.visible_owners(owner) or (
-                owner.startswith("ai:") and item.shared_with_ai
-            ):
+            if row["owner"] in self.visible_owners(owner):
                 path = self.source_path(row)
                 if path:
                     return item, path
@@ -438,22 +357,16 @@ class MediaWorkspace:
 
     def list_sources(self, owner: str | None = None) -> ArtifactList:
         owner = owner or actor.get()
-        owners = self.visible_owners(owner) if owner.startswith("ui:") else [owner]
+        owners = self.visible_owners(owner)
         with self.connect() as db:
-            rows = (
-                db.execute(
-                    f"SELECT * FROM artifacts WHERE owner IN ({','.join('?' for _ in owners)}) "
-                    "ORDER BY created DESC",
-                    owners,
-                ).fetchall()
-                if owner.startswith("ui:")
-                else db.execute("SELECT * FROM artifacts ORDER BY created DESC").fetchall()
-            )
+            rows = db.execute(
+                f"SELECT * FROM artifacts WHERE owner IN ({','.join('?' for _ in owners)}) "
+                "ORDER BY created DESC",
+                owners,
+            ).fetchall()
         items = []
         for row in rows:
             item = Artifact.model_validate_json(row["data"])
-            if owner.startswith("ai:") and not item.shared_with_ai and row["owner"] != owner:
-                continue
             try:
                 self.source_path(row)
             except AppError:
@@ -520,20 +433,6 @@ class MediaWorkspace:
             next_offset=next_offset if next_offset < item.size else None,
         )
 
-    def share(self, artifact_id: str, shared: bool, owner: str) -> Artifact:
-        item, _ = self.artifact(artifact_id, owner)
-        item.shared_with_ai = shared
-        with self.connect() as db:
-            db.execute(
-                "UPDATE artifacts SET data=? WHERE id=? AND owner=?",
-                (
-                    item.model_dump_json(),
-                    artifact_id,
-                    owner,
-                ),
-            )
-        return item
-
     def submit(self, tool_id: str, parameters: MediaParameters) -> Job:
         owner = actor.get()
         if self.thread:
@@ -547,7 +446,16 @@ class MediaWorkspace:
                     "MEDIA_WORKER_VERSION",
                     "检测到旧版 MTools 正在处理媒体任务，请关闭旧版 MTools 或 Codex 连接后重试",
                 )
-        if isinstance(parameters, (VideoConcat, SpeechTranscribe, SubtitleSpeech)):
+        if isinstance(parameters, StudioTask):
+            if parameters.artifact_id:
+                sample, _ = self.artifact(parameters.artifact_id, owner)
+                if (
+                    sample.info.kind != "audio"
+                    or sample.size > 20_000_000
+                    or not 1 <= sample.info.duration <= 600
+                ):
+                    raise AppError(422, "INVALID_SAMPLE", "参考音频要求 1–600 秒且不超过 20 MB")
+        elif isinstance(parameters, (VideoConcat, SpeechTranscribe, SubtitleSpeech)):
             parameters = self.prepare_task(parameters, owner)
         elif (
             parameters.source_path
@@ -558,7 +466,7 @@ class MediaWorkspace:
             )
         ):
             if not owner.startswith("ai:"):
-                raise AppError(403, "AI_PATH_ONLY", "本机路径参数仅用于取得对话授权后的 AI 调用")
+                raise AppError(403, "AI_PATH_ONLY", "本机路径参数仅用于受信任本机 AI 调用")
             if parameters.source_path:
                 source_item = self.register_local_source(
                     parameters.source_path, owner, persistent=False
@@ -595,7 +503,7 @@ class MediaWorkspace:
                     marks.append(mark)
                 parameters = parameters.model_copy(update={"watermarks": marks})
             parameters = parameters.model_copy(update={"user_authorization": None})
-        if isinstance(parameters, (VideoConcat, SpeechTranscribe, SubtitleSpeech)):
+        if isinstance(parameters, (VideoConcat, SpeechTranscribe, SubtitleSpeech, StudioTask)):
             pass
         elif parameters.artifact_id is None:
             raise AppError(422, "SOURCE_REQUIRED", "必须指定一个媒体源")
@@ -680,9 +588,7 @@ class MediaWorkspace:
         for source in sources:
             if source.source_path:
                 if not owner.startswith("ai:"):
-                    raise AppError(
-                        403, "AI_PATH_ONLY", "本机路径参数仅用于取得对话授权后的 AI 调用"
-                    )
+                    raise AppError(403, "AI_PATH_ONLY", "本机路径参数仅用于受信任本机 AI 调用")
                 item = self.register_local_source(source.source_path, owner, persistent=False)
             else:
                 item, _ = self.artifact(str(source.artifact_id), owner)
@@ -741,6 +647,7 @@ class MediaWorkspace:
 
     def clear(self, owner: str | None = None) -> JobList:
         owner = owner or actor.get()
+        owners = self.visible_owners(owner)
         with self.transaction() as db:
             protected: set[str] = set()
             for row in db.execute("SELECT * FROM jobs").fetchall():
@@ -748,9 +655,12 @@ class MediaWorkspace:
                 if job.status not in TERMINAL:
                     parameters = json.loads(row["parameters"])
                     protected.update(source_ids(parameters))
-                elif row["owner"] == owner:
+                elif row["owner"] in owners:
                     db.execute("DELETE FROM jobs WHERE id=?", (job.job_id,))
-            for row in db.execute("SELECT * FROM artifacts WHERE owner=?", (owner,)).fetchall():
+            for row in db.execute(
+                f"SELECT * FROM artifacts WHERE owner IN ({','.join('?' for _ in owners)})",
+                owners,
+            ).fetchall():
                 item = Artifact.model_validate_json(row["data"])
                 if row["id"] not in protected and not item.persistent:
                     if not row["source_path"]:
@@ -914,7 +824,9 @@ class MediaWorkspace:
         try:
             parameters = MEDIA_MODELS[job.tool_id].model_validate_json(row["parameters"])
             suffix = (
-                parameters.output_format
+                "wav"
+                if isinstance(parameters, StudioTask)
+                else parameters.output_format
                 if isinstance(parameters, (ImageEdit, AudioEdit, SpeechTranscribe, SubtitleSpeech))
                 else "mp4"
             )
@@ -924,7 +836,18 @@ class MediaWorkspace:
                 scratch = uuid4().hex
                 self.reserve(scratch)
             process = self.process
-            if isinstance(parameters, VideoConcat):
+            if isinstance(parameters, StudioTask):
+                reference = (
+                    self.artifact(parameters.artifact_id, row["owner"])[1]
+                    if parameters.artifact_id
+                    else None
+                )
+                self.studio.run(parameters, output, reference, self.cancel)
+                if parameters.action != "generate":
+                    job.status, job.stage = "succeeded", "安装完成"
+                    return
+                name = f"音频创作-{parameters.model}"
+            elif isinstance(parameters, VideoConcat):
                 inputs = [
                     self.artifact(str(source.artifact_id), row["owner"])
                     for source in parameters.sources
@@ -997,6 +920,8 @@ class MediaWorkspace:
             for resource_id in source_ids(json.loads(row["parameters"])):
                 self.artifact(resource_id, row["owner"])
             info = process.inspect(output, self.cancel)
+            if isinstance(parameters, StudioTask) and (info.kind != "audio" or info.duration <= 0):
+                raise AppError(422, "INVALID_GENERATION", "未生成可播放音频")
             result = self.register_file(output, f"{name}.{suffix}", info, row["owner"])
             job.status, job.stage, job.result = "succeeded", "处理完成", result
         except AppError as exc:
@@ -1061,7 +986,6 @@ class MediaWorkspace:
                     if not row["source_path"]:
                         self.file_path(row["id"], row["suffix"]).unlink(missing_ok=True)
                     db.execute("DELETE FROM artifacts WHERE id=?", (row["id"],))
-            db.execute("DELETE FROM approvals WHERE expires<?", (time.time() - 86400,))
             for path in self.files.iterdir():
                 if path.is_file() and path.stat().st_mtime < cutoff and path.stem not in protected:
                     if not db.execute(

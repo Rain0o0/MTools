@@ -217,7 +217,6 @@ def test_composed_video_pixels_audio_timing_and_layer_order(
         {"rotate": 45},
         {"watermarks": [{"artifact_id": "b" * 32}] * 9},
         {"watermarks": [{"artifact_id": "b" * 32, "source_path": "C:/mark.png"}]},
-        {"watermarks": [{"source_path": "C:/mark.png"}]},
     ],
 )
 def test_composition_rejects_ambiguous_or_unbounded_inputs(patch: dict[str, Any]) -> None:
@@ -299,11 +298,11 @@ def test_nested_watermarks_are_private_and_protected_while_queued(
         with pytest.raises(AppError) as busy:
             media.remove_source(mark.artifact_id, "ui:owner")
         assert busy.value.code == "SOURCE_IN_USE"
-        media.share(source.artifact_id, True, "ui:owner")
         other = actor.set("ai:other")
         try:
-            with pytest.raises(AppError):
-                media.submit("video-editor", parameters)
+            other_job = media.submit("video-editor", parameters)
+            assert other_job.status == "queued"
+            media.cancel_job(other_job.job_id)
         finally:
             actor.reset(other)
         media.cancel_job(job.job_id)
@@ -368,3 +367,13 @@ def test_real_mcp_composition_with_nested_paths(
                     assert str(composition_files["video"]) not in stored
 
     asyncio.run(exercise())
+
+
+def test_watermark_path_does_not_require_authorization_text() -> None:
+    parameters = VideoEdit.model_validate(
+        {
+            "artifact_id": "a" * 32,
+            "watermarks": [{"source_path": "C:/mark.png"}],
+        }
+    )
+    assert parameters.user_authorization is None

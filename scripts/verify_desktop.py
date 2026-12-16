@@ -32,7 +32,8 @@ def main() -> None:
                     const buttons = [...document.querySelectorAll('button')];
                     const sample = buttons.find(b => b.textContent.trim() === '填入示例');
                     if (!phase) {
-                        const card = document.querySelector('.card-link');
+                        const card = document.querySelector(
+                            '.card-link[href="/tools/json-formatter"]');
                         if (card) { card.click(); phase = 1; }
                     } else if (phase === 1 && sample) {
                         sample.click(); phase = 2;

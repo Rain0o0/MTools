@@ -28,6 +28,11 @@ async def verify() -> None:
             }
             assert required <= {tool.name for tool in tools}
             assert all(tool.name.startswith("mtools_") for tool in tools)
+            if "mtools_audio_studio__environment_v1" in {tool.name for tool in tools}:
+                studio = await session.call_tool("mtools_audio_studio__environment_v1", {})
+                assert not studio.isError and studio.structuredContent
+                assert len(studio.structuredContent["models"]) == 7
+                print("audio-studio: environment OK")
             for name, arguments, expected in [
                 ("mtools_text_diff__compare_v1", {"old_text": "a\n", "new_text": "a\n"}, ""),
                 ("mtools_json_lines__convert_v1", {"text": '[{"中文":true}]'}, '{"中文":true}\n'),

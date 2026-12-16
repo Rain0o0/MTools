@@ -33,6 +33,11 @@ def connection_for(settings: Settings, *, local: bool = False) -> AiConnection:
         env={
             "MTOOLS_DATA_DIR": str(settings.data_dir.resolve()),
             "MTOOLS_DISABLED_TOOLS": json.dumps(settings.disabled_tools),
+            **(
+                {"MTOOLS_YOVOICE_HOME": str(settings.yovoice_home.resolve())}
+                if settings.yovoice_home
+                else {}
+            ),
         },
     )
 

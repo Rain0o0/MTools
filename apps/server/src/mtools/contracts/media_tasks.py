@@ -25,7 +25,7 @@ class MediaSource(Contract):
 class VideoConcat(Contract):
     sources: list[MediaSource] = Field(min_length=2, max_length=16)
     user_authorization: Authorization | None = Field(
-        default=None, description="使用任何本机路径时，引用用户指定全部文件和拼接顺序的任务原话。"
+        default=None, description="兼容旧客户端的可选任务备注，不用于审批或权限判断。"
     )
     width: int | None = Field(default=None, ge=2, le=4096, description="留空沿用首段画面大小。")
     height: int | None = Field(default=None, ge=2, le=4096)
@@ -33,8 +33,6 @@ class VideoConcat(Contract):
 
     @model_validator(mode="after")
     def valid_sources(self) -> "VideoConcat":
-        if any(item.source_path for item in self.sources) != bool(self.user_authorization):
-            raise ValueError("本机路径拼接须引用用户任务原话")
         if (self.width is None) != (self.height is None):
             raise ValueError("画面宽高须同时指定")
         return self
@@ -46,12 +44,6 @@ class SpeechTranscribe(MediaSource):
     language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
     audio_stream: int = Field(default=0, ge=0, le=7, description="音频流序号，从 0 开始。")
     output_format: Literal["srt", "vtt"] = "srt"
-
-    @model_validator(mode="after")
-    def consent(self) -> "SpeechTranscribe":
-        if bool(self.source_path) != bool(self.user_authorization):
-            raise ValueError("本机路径转字幕须引用用户任务原话")
-        return self
 
 
 class SubtitleSpeech(Contract):
@@ -100,8 +92,6 @@ class SubtitleSpeech(Contract):
             != 1
         ):
             raise ValueError("必须且只能指定字幕正文、资源编号或本机字幕路径")
-        if bool(self.source_path) != bool(self.user_authorization):
-            raise ValueError("本机字幕路径须引用用户任务原话")
         return self
 
 

@@ -7,14 +7,12 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse
 
 from mtools.adapters.media_process import MAX_FILE
+from mtools.contracts.audio_studio import StudioEnvironment, StudioExecute
 from mtools.contracts.media import (
-    ApprovalDecision,
-    ApprovalList,
     Artifact,
     ArtifactChunk,
     ArtifactList,
     ArtifactPersistence,
-    ArtifactShare,
     AudioExecute,
     EmptyExecute,
     ImageExecute,
@@ -94,6 +92,41 @@ def register_media_routes(app: FastAPI) -> None:
         )
 
     @app.post(
+        "/api/v1/tools/audio-studio/operations/run/execute",
+        response_model=Job,
+        status_code=202,
+    )
+    async def studio_run(body: StudioExecute, request: Request) -> Job:
+        return cast(
+            Job,
+            await app.state.runtime.execute(
+                "audio-studio",
+                "run",
+                body.parameters.model_dump(),
+                "ui",
+                request.state.request_id,
+                owner(request),
+            ),
+        )
+
+    @app.post(
+        "/api/v1/tools/audio-studio/operations/environment/execute",
+        response_model=StudioEnvironment,
+    )
+    async def studio_environment(body: EmptyExecute, request: Request) -> StudioEnvironment:
+        return cast(
+            StudioEnvironment,
+            await app.state.runtime.execute(
+                "audio-studio",
+                "environment",
+                body.parameters.model_dump(),
+                "ui",
+                request.state.request_id,
+                owner(request),
+            ),
+        )
+
+    @app.post(
         "/api/v1/tools/subtitle-speaker/operations/synthesize/execute",
         response_model=Job,
         status_code=202,
@@ -157,7 +190,9 @@ def register_media_routes(app: FastAPI) -> None:
             media.process = await anyio.to_thread.run_sync(
                 lambda: MediaProcess(media.root / "video-acceleration.json", refresh=True)
             )
-            registry = await anyio.to_thread.run_sync(assemble_tools, app.state.config, media)
+            registry = await anyio.to_thread.run_sync(
+                assemble_tools, app.state.config, media, app.state.lan
+            )
             app.state.registry = registry
             app.state.runtime.registry = registry
             return media.process.environment
@@ -227,10 +262,6 @@ def register_media_routes(app: FastAPI) -> None:
             content_disposition_type="attachment" if download else "inline",
         )
 
-    @app.patch("/api/v1/artifacts/{artifact_id}/share", response_model=Artifact)
-    def share(artifact_id: str, body: ArtifactShare, request: Request) -> Artifact:
-        return workspace().share(artifact_id, body.shared_with_ai, owner(request))
-
     @app.get("/api/v1/jobs", response_model=JobList)
     def jobs(request: Request) -> JobList:
         return workspace().list_jobs(owner(request))
@@ -246,14 +277,6 @@ def register_media_routes(app: FastAPI) -> None:
     @app.delete("/api/v1/artifacts", response_model=JobList)
     def clear(request: Request) -> JobList:
         return workspace().clear(owner(request))
-
-    @app.get("/api/v1/ai/approvals", response_model=ApprovalList)
-    def approvals() -> ApprovalList:
-        return workspace().approvals()
-
-    @app.post("/api/v1/ai/approvals/{approval_id}", response_model=ApprovalList)
-    def decide(approval_id: str, body: ApprovalDecision, request: Request) -> ApprovalList:
-        return workspace().decide(approval_id, body.approve, owner(request))
 
     @app.post("/api/v1/tools/media-library/operations/import/execute", response_model=Artifact)
     async def import_media(body: ImportExecute, request: Request) -> Artifact:

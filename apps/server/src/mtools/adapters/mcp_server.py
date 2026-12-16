@@ -12,12 +12,13 @@ from mcp.server.stdio import stdio_server
 
 from mtools import __version__
 from mtools.contracts.models import AppError, ErrorInfo, ErrorResponse
+from mtools.platform.ai_policy import AI_CALL_POLICY, AI_TOOL_NOTICE
 from mtools.platform.execution import ToolRuntime
 from mtools.platform.registry import operation_name
 
 
 class McpGateway:
-    """从受信任注册器自动投影 MCP；路径仅通过明示对话授权的媒体契约处理。"""
+    """投影可信工具与统一调用提示，执行边界由运行时和具体工具维护。"""
 
     def __init__(self, runtime: ToolRuntime) -> None:
         self.runtime = runtime
@@ -43,7 +44,7 @@ class McpGateway:
                 types.Tool(
                     name=name,
                     title=f"{entry.manifest.name} · {operation.title}",
-                    description=operation.description,
+                    description=AI_TOOL_NOTICE + operation.description,
                     inputSchema=handler.input_model.model_json_schema(),
                     outputSchema=handler.output_model.model_json_schema(),
                     annotations=types.ToolAnnotations(
@@ -79,7 +80,7 @@ class McpGateway:
 
 async def serve_stdio(runtime: ToolRuntime) -> None:
     gateway = McpGateway(runtime)
-    server: Server[Any, Any] = Server("MTools", version=__version__)
+    server: Server[Any, Any] = Server("MTools", version=__version__, instructions=AI_CALL_POLICY)
 
     async def list_tools() -> list[types.Tool]:
         return gateway.list_tools()

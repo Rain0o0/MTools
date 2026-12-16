@@ -10,7 +10,12 @@ test('卡片、标签、状态说明和 AI 接入可以操作', async ({ page })
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(status).toBeFocused();
-  await page.locator('.tags button').first().click();
+  await page
+    .locator('.tool-card')
+    .filter({ hasText: 'JSON 格式化' })
+    .locator('.tags button')
+    .first()
+    .click();
   await expect(page.getByRole('textbox', { name: '搜索工具' })).not.toHaveValue(
     '',
   );
@@ -43,7 +48,7 @@ test('搜索、工具执行、错误恢复、下载与深层刷新', async ({ pa
     page.getByRole('heading', { name: '没有找到匹配的工具' }),
   ).toBeVisible();
   await page.getByRole('button', { name: '清除筛选' }).click();
-  await page.getByRole('link', { name: '打开工具' }).first().click();
+  await page.locator('a.card-link[href="/tools/json-formatter"]').click();
   await page.getByRole('button', { name: '填入示例' }).click();
   await page.getByRole('button', { name: '格式化 JSON' }).click();
   await expect(page.getByLabel('处理结果', { exact: true })).toHaveValue(
@@ -91,6 +96,7 @@ test('主题、导航、窄屏与无横向溢出', async ({ page }) => {
       '/tools/text-diff',
       '/tools/json-lines',
       '/tools/text-codec',
+      '/tools/authenticator',
       '/ai',
     ]) {
       await page.goto(path);

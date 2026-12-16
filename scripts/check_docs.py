@@ -43,7 +43,9 @@ def main() -> None:
         ".lock",
         ".spec",
     }
-    documents = [root / "README.md", root / "AGENTS.md", root / "CHANGELOG.md"]
+    documents = [root / "README.md", root / "CHANGELOG.md"]
+    if (root / "AGENTS.md").is_file():
+        documents.append(root / "AGENTS.md")
     documents.extend((root / "docs").rglob("*.md"))
     for path in documents:
         text = path.read_text(encoding="utf-8")

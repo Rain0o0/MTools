@@ -26,7 +26,7 @@ class Operation(Contract):
     title: str
     description: str
     effects: Literal["read-only", "write", "destructive", "external"]
-    ai_authorization: Literal["software-approval", "conversation"] = "software-approval"
+    ai_authorization: Literal["prompt"] = "prompt"
     ai_callable: Literal[True]
     contract_version: Literal[1] = 1
     input_schema: str
@@ -35,7 +35,7 @@ class Operation(Contract):
     cancellable: bool = False
     idempotent: bool
     timeout_seconds: int = Field(ge=1, le=30)
-    max_input_bytes: int = Field(ge=1)
+    max_input_bytes: int | None = Field(ge=1)
 
 
 class Dependency(Contract):

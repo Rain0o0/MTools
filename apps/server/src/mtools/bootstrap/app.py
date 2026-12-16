@@ -14,6 +14,7 @@ from mtools.adapters.ai_connection import CodexConnector, connection_for, test_c
 from mtools.adapters.logging import create_logger
 from mtools.adapters.preferences import PreferenceStore
 from mtools.bootstrap.config import Settings
+from mtools.bootstrap.lan_routes import register_lan_routes
 from mtools.bootstrap.media_routes import register_media_routes
 from mtools.bootstrap.security import SecurityMiddleware, error_response
 from mtools.bootstrap.tools import assemble_tools
@@ -35,8 +36,11 @@ from mtools.contracts.models import (
 from mtools.platform.execution import ToolRuntime
 from mtools.platform.media_workspace import MediaWorkspace
 from mtools.platform.session import SessionStore
+from mtools.tools.tool_authenticator.schemas import AuthExecuteRequest, AuthResult
+from mtools.tools.tool_credential_vault.schemas import VaultRequest, VaultResult
 from mtools.tools.tool_json_formatter.schemas import JsonExecuteRequest, JsonResult
 from mtools.tools.tool_json_lines.schemas import JsonLinesExecuteRequest, JsonLinesResult
+from mtools.tools.tool_lan_transfer.service import create_lan_service
 from mtools.tools.tool_text_codec.schemas import CodecExecuteRequest, CodecResult
 from mtools.tools.tool_text_diff.schemas import DiffExecuteRequest, DiffResult
 
@@ -50,7 +54,12 @@ def create_app(settings: Settings | None = None, desktop_token: str | None = Non
     capabilities = Capabilities(
         mode=config.mode,
         artifact_retention_hours=config.media_retention_hours,
-        capabilities={"filesystem": False, "network": False, "clipboard": False},
+        capabilities={
+            "filesystem": False,
+            "network": False,
+            "clipboard": False,
+            "lan-transfer": config.mode != "docker-web",
+        },
     )
 
     @asynccontextmanager
@@ -62,13 +71,22 @@ def create_app(settings: Settings | None = None, desktop_token: str | None = Non
         try:
             app.state.preferences = await anyio.to_thread.run_sync(PreferenceStore, config.data_dir)
             app.state.media = await anyio.to_thread.run_sync(
-                MediaWorkspace, config.data_dir, config.media_retention_hours, logger
+                lambda: MediaWorkspace(
+                    config.data_dir,
+                    config.media_retention_hours,
+                    logger,
+                    yovoice_home=config.yovoice_home,
+                )
             )
             app.state.media.start()
-            app.state.registry = await anyio.to_thread.run_sync(
-                assemble_tools, config, app.state.media
+            app.state.lan = await anyio.to_thread.run_sync(create_lan_service, app.state.media)
+            capabilities.capabilities["lan-transfer"] = (
+                app.state.lan is not None and config.mode != "docker-web"
             )
-            app.state.runtime = ToolRuntime(app.state.registry, logger, app.state.media.authorize)
+            app.state.registry = await anyio.to_thread.run_sync(
+                assemble_tools, config, app.state.media, app.state.lan
+            )
+            app.state.runtime = ToolRuntime(app.state.registry, logger)
             app.state.upload_lock = anyio.Lock()
             app.state.ai_test_lock = anyio.Lock()
             app.state.codex_lock = anyio.Lock()
@@ -78,6 +96,8 @@ def create_app(settings: Settings | None = None, desktop_token: str | None = Non
             yield
         finally:
             app.state.ready = False
+            if getattr(app.state, "lan", None) is not None:
+                await anyio.to_thread.run_sync(app.state.lan.close)
             if hasattr(app.state, "media"):
                 await anyio.to_thread.run_sync(app.state.media.close)
             sessions.items.clear()
@@ -298,7 +318,38 @@ def create_app(settings: Settings | None = None, desktop_token: str | None = Non
             ),
         )
 
+    @app.post("/api/v1/tools/authenticator/operations/manage/execute", response_model=AuthResult)
+    async def execute_authenticator(body: AuthExecuteRequest, request: Request) -> AuthResult:
+        return cast(
+            AuthResult,
+            await app.state.runtime.execute(
+                "authenticator",
+                "manage",
+                body.parameters.model_dump(),
+                "ui",
+                request.state.request_id,
+            ),
+        )
+
+    @app.post(
+        "/api/v1/tools/credential-vault/operations/manage/execute", response_model=VaultResult
+    )
+    async def execute_vault(body: VaultRequest, request: Request) -> VaultResult:
+        return cast(
+            VaultResult,
+            await app.state.runtime.execute(
+                "credential-vault",
+                "manage",
+                body.parameters.model_dump(mode="json")
+                | {"password": body.parameters.password.get_secret_value()},
+                "ui",
+                request.state.request_id,
+                owner="ui:" + request.cookies.get("mtools_session", ""),
+            ),
+        )
+
     register_media_routes(app)
+    register_lan_routes(app)
 
     @app.api_route(
         "/api/{path:path}",

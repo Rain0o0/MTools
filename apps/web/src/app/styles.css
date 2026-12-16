@@ -893,8 +893,7 @@ dd {
 .media-input,
 .media-options,
 .media-result,
-.media-environment,
-.media-approvals {
+.media-environment {
   padding: var(--space-6);
   min-width: 0;
   margin-bottom: var(--space-6);
@@ -997,17 +996,6 @@ dd {
 .media-environment p {
   overflow-wrap: anywhere;
 }
-.media-approval {
-  border-top: 1px solid var(--border);
-  padding: var(--space-4) 0;
-}
-.media-approval pre {
-  max-height: 260px;
-  overflow: auto;
-  font-family: var(--font-code);
-  background: var(--surface-soft);
-  padding: var(--space-3);
-}
 .media-result .button {
   display: inline-block;
   padding: var(--space-2) var(--space-4);
@@ -1026,8 +1014,7 @@ dd {
   .media-input,
   .media-options,
   .media-result,
-  .media-environment,
-  .media-approvals {
+  .media-environment {
     padding: var(--space-4);
   }
 }

@@ -91,13 +91,10 @@ def validate_media_sources(
         raise ValueError("必须且只能指定 artifact_id 或 source_path")
     if overlay_id is not None and overlay_source_path is not None:
         raise ValueError("叠加素材只能指定 overlay_id 或 overlay_source_path")
-    uses_path = source_path is not None or overlay_source_path is not None
-    if uses_path != (user_authorization is not None):
-        raise ValueError("指定本机路径时必须提供用户当前任务指令中的相关原文")
 
 
 class ImageEdit(Contract):
-    artifact_id: ResourceId | None = Field(default=None, description="已授权的媒体源编号")
+    artifact_id: ResourceId | None = Field(default=None, description="当前任务指定的媒体源编号")
     source_path: str | None = Field(
         default=None,
         min_length=1,
@@ -120,8 +117,7 @@ class ImageEdit(Contract):
         min_length=1,
         max_length=1000,
         description=(
-            "指定任何本机路径时必填：引用当前对话中用户明确指定该路径和处理动作的相关原话；"
-            "无需包含单独的同意/授权措辞。"
+            "兼容旧客户端的可选备注，不再用于权限或审批判断；无需包含单独的同意/授权措辞。"
         ),
     )
     overlay_x: int = Field(default=0, ge=0, le=4096)
@@ -221,8 +217,7 @@ class VideoEdit(Contract):
         min_length=1,
         max_length=1000,
         description=(
-            "指定任何本机路径时必填：引用当前对话中用户明确指定该路径和处理动作的相关原话；"
-            "无需包含单独的同意/授权措辞。"
+            "兼容旧客户端的可选备注，不再用于权限或审批判断；无需包含单独的同意/授权措辞。"
         ),
     )
     overlay_x: int = Field(default=0, ge=0, le=4096)
@@ -268,13 +263,6 @@ class VideoEdit(Contract):
             self.overlay_source_path,
             self.user_authorization if self.source_path or self.overlay_source_path else None,
         )
-        uses_path = bool(
-            self.source_path
-            or self.overlay_source_path
-            or any(w.source_path for w in self.watermarks)
-        )
-        if uses_path != (self.user_authorization is not None):
-            raise ValueError("指定本机路径时必须提供用户当前任务指令中的相关原文")
         if self.segments and (self.start_seconds != 0 or self.end_seconds is not None):
             raise ValueError("多片段模式不能同时指定单段开始或结束时间")
         if sum(s.end_seconds - s.start_seconds for s in self.segments) > 3600:
@@ -311,8 +299,7 @@ class AudioEdit(Contract):
         min_length=1,
         max_length=1000,
         description=(
-            "指定任何本机路径时必填：引用当前对话中用户明确指定该路径和处理动作的相关原话；"
-            "无需包含单独的同意/授权措辞。"
+            "兼容旧客户端的可选备注，不再用于权限或审批判断；无需包含单独的同意/授权措辞。"
         ),
     )
     overlay_start_seconds: float = Field(default=0, ge=0, le=3600, allow_inf_nan=False)
@@ -402,27 +389,6 @@ class Job(Contract):
 
 class JobList(Contract):
     items: list[Job]
-
-
-class Approval(Contract):
-    approval_id: ResourceId
-    actor: str
-    operation: str
-    parameters_summary: str
-    expires_at: str
-    status: Literal["pending", "approved", "rejected", "used"]
-
-
-class ApprovalList(Contract):
-    items: list[Approval]
-
-
-class ApprovalDecision(Contract):
-    approve: bool
-
-
-class ArtifactShare(Contract):
-    shared_with_ai: bool
 
 
 class ImportExecute(Contract):

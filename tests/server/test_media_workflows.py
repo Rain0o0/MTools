@@ -33,14 +33,15 @@ def test_invalid_or_overlapping_speech_subtitles(text: str) -> None:
 
 
 def test_path_consent_and_multiple_sources() -> None:
-    with pytest.raises(ValidationError):
-        SpeechTranscribe(source_path="C:/sample.wav")
+    assert SpeechTranscribe(source_path="C:/sample.wav").user_authorization is None
     with pytest.raises(ValidationError):
         SubtitleSpeech(subtitle_text=SRT, artifact_id="a" * 32)
-    with pytest.raises(ValidationError):
+    assert (
         VideoConcat(
             sources=[MediaSource(source_path="C:/one.mp4"), MediaSource(artifact_id="b" * 32)]
-        )
+        ).user_authorization
+        is None
+    )
     parameters = VideoConcat(
         sources=[MediaSource(artifact_id="a" * 32), MediaSource(artifact_id="b" * 32)]
     )

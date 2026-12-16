@@ -48,6 +48,7 @@ function ToolRoute() {
           'video-concat',
           'speech-transcriber',
           'subtitle-speaker',
+          'audio-studio',
         ].includes(entry.manifest.tool_id) && <MediaEnvironmentPanel />}
         <Link to="/">返回目录</Link>
       </section>

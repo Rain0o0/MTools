@@ -512,6 +512,7 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
           ? {
               ...visual,
               ...composition,
+              subtitle_name: undefined,
               watermarks: composition.watermarks.map(
                 ({ key, name, ...mark }) => {
                   void key;
@@ -566,28 +567,6 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
     try {
       setJob(
         await request(`/jobs/${job.job_id}/cancel`, 'Job', { method: 'POST' }),
-      );
-    } catch (value) {
-      setError(errorText(value));
-    }
-  }
-
-  async function share() {
-    if (!source) return;
-    try {
-      const item = await request(
-        `/artifacts/${source.artifact_id}/share`,
-        'Artifact',
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ shared_with_ai: !source.shared_with_ai }),
-        },
-      );
-      setSource(item);
-      setNotice(
-        item.shared_with_ai
-          ? '已允许本机 AI 读取此文件。将下面的文件编号发给 AI；生成结果仍需在任务页逐次批准。'
-          : '已停止向 AI 共享此文件。',
       );
     } catch (value) {
       setError(errorText(value));
@@ -665,13 +644,6 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
                   ? `${source.info.duration.toFixed(2)} 秒`
                   : ''}
               </p>
-              <button
-                onClick={() => {
-                  void share();
-                }}
-              >
-                {source.shared_with_ai ? '停止向 AI 共享' : '提供给 AI 使用'}
-              </button>
               {source.source_type === 'managed' && (
                 <button
                   onClick={() =>
@@ -682,16 +654,14 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
                 </button>
               )}
               <button onClick={() => setRemoving(source)}>移除资源引用</button>
-              {source.shared_with_ai && (
-                <label className="media-field">
-                  文件编号（可复制给 AI）
-                  <input
-                    readOnly
-                    value={source.artifact_id}
-                    onFocus={(event) => event.target.select()}
-                  />
-                </label>
-              )}
+              <label className="media-field">
+                文件编号（可复制给 AI）
+                <input
+                  readOnly
+                  value={source.artifact_id}
+                  onFocus={(event) => event.target.select()}
+                />
+              </label>
             </>
           ) : (
             <div className="media-placeholder">选择文件后，这里显示预览。</div>

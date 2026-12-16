@@ -16,6 +16,7 @@ from mtools.bootstrap.config import Settings
 from mtools.bootstrap.tools import assemble_tools
 from mtools.platform.execution import ToolRuntime
 from mtools.platform.media_workspace import MediaWorkspace
+from mtools.tools.tool_lan_transfer.service import LanTransferService
 
 
 def test_desktop_credentials_and_shutdown(tmp_path: Path) -> None:
@@ -57,7 +58,10 @@ def test_mcp_stdio_real_client(tmp_path: Path) -> None:
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                registry = assemble_tools(Settings(data_dir=tmp_path), MediaWorkspace(tmp_path))
+                media = MediaWorkspace(tmp_path)
+                lan = LanTransferService(media)
+                registry = assemble_tools(Settings(data_dir=tmp_path), media, lan)
+                lan.close()
                 expected = sum(
                     len(entry.available_operations) for entry in registry.entries.values()
                 )
@@ -91,10 +95,8 @@ def test_mcp_disabled_and_write_policy(tmp_path: Path) -> None:
     registry = assemble_tools(Settings(data_dir=tmp_path))
     registry.tools["json-formatter"].manifest.operations[0].effects = "write"
     gateway = McpGateway(ToolRuntime(registry, logging.getLogger("test")))
-    result = asyncio.run(
-        gateway.call("mtools_json_formatter__format_v1", {"text": "{}", "confirmed": True})
-    )
-    assert result.isError and "AI_APPROVAL_REQUIRED" in str(result)
+    result = asyncio.run(gateway.call("mtools_json_formatter__format_v1", {"text": "{}"}))
+    assert not result.isError and result.structuredContent
 
 
 def test_declared_input_budget_applies_to_ai(tmp_path: Path) -> None:

@@ -1,7 +1,6 @@
 import argparse
 import asyncio
 import base64
-import json
 import os
 import sys
 from pathlib import Path
@@ -31,42 +30,13 @@ async def verify(url: str, fixtures: Path, command: list[str]) -> None:
                 assert {
                     f"mtools_{kind}_editor__edit_v1" for kind in ("image", "video", "audio")
                 } <= names
-                connection_actor: str | None = None
 
-                async def approved(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-                    nonlocal connection_actor
-                    pending = await session.call_tool(name, arguments)
-                    assert pending.isError and "AI_APPROVAL_REQUIRED" in str(pending)
-                    approvals = (await client.get("/api/v1/ai/approvals")).json()["items"]
-                    matching = []
-                    tool, operation = name.removeprefix("mtools_").removesuffix("_v1").split("__")
-                    expected_operation = f"{tool.replace('_', '-')}/{operation}"
-                    for ticket in approvals:
-                        if (
-                            ticket["operation"] != expected_operation
-                            or ticket["status"] != "pending"
-                        ):
-                            continue
-                        if connection_actor and ticket["actor"] != connection_actor:
-                            continue
-                        summary = json.loads(ticket["parameters_summary"])
-                        if all(
-                            summary.get(key) == value
-                            for key, value in arguments.items()
-                            if key != "content_base64"
-                        ):
-                            matching.append(ticket)
-                    assert len(matching) == 1, "只允许批准本验收生成的精确请求"
-                    connection_actor = matching[0]["actor"]
-                    response = await client.post(
-                        f"/api/v1/ai/approvals/{matching[0]['approval_id']}", json={"approve": True}
-                    )
-                    response.raise_for_status()
+                async def direct(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     called = await session.call_tool(name, arguments)
                     assert not called.isError and called.structuredContent is not None, str(called)
                     return called.structuredContent
 
-                imported = await approved(
+                imported = await direct(
                     "mtools_media_library__import_v1",
                     {
                         "name": f"smoke-{uuid4().hex}.png",
@@ -90,16 +60,12 @@ async def verify(url: str, fixtures: Path, command: list[str]) -> None:
                         )
                         upload.raise_for_status()
                         artifact_id = upload.json()["artifact_id"]
-                        shared = await client.patch(
-                            f"/api/v1/artifacts/{artifact_id}/share", json={"shared_with_ai": True}
-                        )
-                        shared.raise_for_status()
                     arguments: dict[str, Any] = {"artifact_id": artifact_id}
                     if kind == "image":
                         arguments["crop"] = {"x": 0, "y": 0, "width": 160, "height": 120}
                     else:
                         arguments.update(start_seconds=0.5, end_seconds=1.5)
-                    job = await approved(f"mtools_{kind}_editor__edit_v1", arguments)
+                    job = await direct(f"mtools_{kind}_editor__edit_v1", arguments)
                     for _ in range(100):
                         status = await session.call_tool(
                             "mtools_media_library__status_v1", {"resource_id": job["job_id"]}
@@ -129,17 +95,17 @@ async def verify(url: str, fixtures: Path, command: list[str]) -> None:
                     assert download.status_code == 200 and len(download.content) == result["size"]
                 listed = await session.call_tool("mtools_media_library__jobs_v1", {})
                 assert listed.structuredContent and len(listed.structuredContent["items"]) == 3
-                same = await approved(
+                same = await direct(
                     "mtools_media_library__cancel_v1", {"resource_id": job["job_id"]}
                 )
                 assert same["status"] == "succeeded"
-                cleared = await approved("mtools_media_library__clear_v1", {})
+                cleared = await direct("mtools_media_library__clear_v1", {})
                 assert cleared["items"] == []
         response = await client.delete("/api/v1/artifacts")
         response.raise_for_status()
     print(
         "Media MCP: three edits, import/read/jobs/status/cancel/clear, "
-        "real user approval and HTTP download passed"
+        "prompt-scoped direct calls and HTTP download passed"
     )
 
 

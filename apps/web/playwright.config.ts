@@ -17,6 +17,8 @@ export default defineConfig({
     env: {
       MTOOLS_ALLOWED_ORIGINS: '["http://127.0.0.1:8765"]',
       MTOOLS_DATA_DIR: '.runtime/e2e',
+      MTOOLS_AUTHENTICATOR_DATA_DIR: '.runtime/e2e',
+      MTOOLS_CREDENTIAL_VAULT_DATA_DIR: '.runtime/e2e',
     },
   },
 });

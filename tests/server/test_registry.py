@@ -46,7 +46,7 @@ def test_duplicate_ids_and_cycle_rejected() -> None:
 def test_missing_version_and_capability_are_isolated() -> None:
     a, b, c = manifest("first"), manifest("second"), manifest("third")
     a.dependencies = [Dependency(tool_id="missing", version="1.0.0")]
-    b.dependencies = [Dependency(tool_id="third", version="2.0.0")]
+    b.dependencies = [Dependency(tool_id="third", version="9.0.0")]
     registry = ToolRegistry(
         [ToolRegistration(item, {"format": binding()}) for item in [a, b, c]], "source-web", [], {}
     )

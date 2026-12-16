@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mtools"
-version = "1.0.0"
+version = "2.4.0"
 description = "模块化本地网页工具箱"
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -16,6 +16,10 @@ dependencies = [
   "mcp>=1.26,<2",
   "pywebview>=6,<7 ; sys_platform == 'win32'",
   "edge-tts==7.3.1",
+  "pillow>=11,<13",
+  "zxing-cpp>=2.3,<4",
+  "resvg-py>=0.4,<0.6",
+  "filelock>=3.20,<4",
 ]
 
 [project.scripts]
@@ -25,7 +29,14 @@ mtools = "mtools.bootstrap.cli:main"
 desktop-build = [
     "pyinstaller>=6.16,<7 ; sys_platform == 'win32'",
 ]
-dev = ["httpx>=0.28,<1", "pytest>=8,<10", "ruff>=0.11,<1", "mypy>=1.15,<2"]
+dev = [
+    "httpx>=0.28,<1",
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+    "mypy>=1.15,<2",
+    "qrcode>=8,<9",
+    "types-qrcode>=8.2.0.20261204",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["apps/server/src/mtools"]

@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "tool_id": "text-codec",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "编码与摘要",
   "description": "转换 Base64、URL 编码，或计算文本的 SHA-256 摘要。",
   "category": "开发工具",
@@ -22,7 +22,7 @@
     {
       "operation_id": "transform",
       "title": "转换文本编码或计算摘要",
-      "description": "对最多 100000 字符的 UTF-8 文本执行 Base64 编解码、URL 组件编解码或 SHA-256。Base64 使用标准字母表且不接受空白；URL 解码保留加号。不是加密，不保存输入或访问网络。",
+      "description": "对最多 100000 字符的 UTF-8 文本执行 Base64 编解码、URL 组件编解码或 SHA-256。Base64 使用标准字母表且不接受空白；URL 解码保留加号。不是加密，不保存输入或访问网络。 仅在当前用户明确要求相应任务且范围确定时自行调用，不需要软件内审批。",
       "effects": "read-only",
       "ai_callable": true,
       "contract_version": 1,
@@ -32,7 +32,8 @@
       "cancellable": false,
       "idempotent": true,
       "timeout_seconds": 5,
-      "max_input_bytes": 800000
+      "max_input_bytes": 800000,
+      "ai_authorization": "prompt"
     }
   ],
   "ui": {
