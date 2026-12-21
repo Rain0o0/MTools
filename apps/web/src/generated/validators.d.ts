@@ -24,5 +24,6 @@ export const JobList: ValidateFunction<components['schemas']['JobList']>;
 export const MediaEnvironment: ValidateFunction<components['schemas']['MediaEnvironment']>;
 export const SpeechEnvironment: ValidateFunction<components['schemas']['SpeechEnvironment']>;
 export const StudioEnvironment: ValidateFunction<components['schemas']['StudioEnvironment']>;
+export const CutoutEnvironment: ValidateFunction<components['schemas']['CutoutEnvironment']>;
 export const LanFile: ValidateFunction<components['schemas']['LanFile']>;
 export const LanTransfer: ValidateFunction<components['schemas']['LanTransfer']>;

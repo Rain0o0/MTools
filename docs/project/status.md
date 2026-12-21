@@ -3,7 +3,7 @@ doc_id: PROJECT-STATUS
 title: 项目当前状态
 kind: status
 status: active
-updated: 2026-12-12
+updated: 2026-12-21
 tags: [project, status]
 ---
 
@@ -11,7 +11,13 @@ tags: [project, status]
 
 2.4.0 新增[音频创作](../features/audio-studio/usage.md)：按需配置本机 YoVoice CLI，复用媒体队列及 MCP，不替换现有字幕配音。
 
-MTools 2.4.0 提供 Windows 桌面、源码浏览器、Docker 和 MCP AI 接入方式。工具覆盖文本、JSON、图片、音频和视频处理；多媒体功能依赖 FFmpeg，语音能力可能需要额外模型或网络服务。
+MTools 3.0.0 提供 Windows 桌面、源码浏览器、Docker 和 MCP AI 接入方式。工具覆盖文本、JSON、图片、音频和视频处理；多媒体功能依赖 FFmpeg，语音能力可能需要额外模型或网络服务。
+
+图片编辑新增[可选抠图](../features/media-tools/usage.md#图片)：界面与 MCP 常驻，确认后才下载组件；抠图和 PNG 导出均在本机处理。
+
+媒体工具支持直接引用和分块读取大文件；不再按固定字节数、像素、帧率或时长拦截原件，上传副本仍受单文件上限约束。
+
+Windows x64 目录包提供[可选轻量托盘和原生右拖转换](../features/platform-shell/usage.md#windows-轻量入口)。MCP 先提供工具目录，媒体或局域网调用再启动相关服务；关闭桌面窗口会保留已接受的媒体任务直到结束。
 
 ## 使用入口
 

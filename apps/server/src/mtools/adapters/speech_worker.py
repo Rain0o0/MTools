@@ -5,7 +5,6 @@ import importlib
 import json
 import os
 import sys
-import wave
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +25,10 @@ def transcribe(task: dict[str, Any]) -> str:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = whisper.load_model(task["checkpoint"], device=device)
     numpy = importlib.import_module("numpy")
-    with wave.open(task["audio"], "rb") as stream:
-        audio = numpy.frombuffer(stream.readframes(stream.getnframes()), dtype=numpy.int16)
-        audio = audio.astype(numpy.float32) / 32768.0
+    pcm = numpy.memmap(task["audio"], dtype="<i2", mode="r")
+    audio = pcm.astype(numpy.float32)
+    del pcm
+    audio *= 1 / 32768.0
     result = model.transcribe(
         audio,
         language=task["language"],

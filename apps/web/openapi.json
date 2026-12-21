@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MTools API",
-    "version": "2.4.0"
+    "version": "3.0.0"
   },
   "paths": {
     "/health/live": {
@@ -6251,6 +6251,420 @@
         }
       }
     },
+    "/api/v1/tools/image-editor/operations/cutout/execute": {
+      "post": {
+        "summary": "Cutout",
+        "operationId": "cutout_api_v1_tools_image_editor_operations_cutout_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CutoutExecute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tools/image-editor/operations/install-cutout/execute": {
+      "post": {
+        "summary": "Install Cutout",
+        "operationId": "install_cutout_api_v1_tools_image_editor_operations_install_cutout_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CutoutInstallExecute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tools/image-editor/operations/cutout-environment/execute": {
+      "post": {
+        "summary": "Cutout Environment",
+        "operationId": "cutout_environment_api_v1_tools_image_editor_operations_cutout_environment_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyExecute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CutoutEnvironment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tools/video-editor/operations/edit/execute": {
       "post": {
         "summary": "Video",
@@ -6260,6 +6674,144 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VideoExecute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tools/video-editor/operations/detect-scenes/execute": {
+      "post": {
+        "summary": "Video Scenes",
+        "operationId": "video_scenes_api_v1_tools_video_editor_operations_detect_scenes_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoSceneExecute"
               }
             }
           },
@@ -7265,7 +7817,6 @@
           },
           "start_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "minimum": 0.0,
             "title": "Start Seconds",
             "default": 0
@@ -7274,7 +7825,6 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 3600.0,
                 "exclusiveMinimum": 0.0
               },
               {
@@ -7325,7 +7875,6 @@
           },
           "overlay_start_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "minimum": 0.0,
             "title": "Overlay Start Seconds",
             "default": 0
@@ -7878,27 +8427,23 @@
         "properties": {
           "x": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "X",
             "default": 0
           },
           "y": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "Y",
             "default": 0
           },
           "width": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 1.0,
             "title": "Width"
           },
           "height": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 1.0,
             "title": "Height"
           }
@@ -7910,6 +8455,119 @@
           "height"
         ],
         "title": "Crop"
+      },
+      "CutoutEnvironment": {
+        "properties": {
+          "supported": {
+            "type": "boolean",
+            "title": "Supported"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Download Bytes"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "supported",
+          "installed",
+          "download_bytes",
+          "message"
+        ],
+        "title": "CutoutEnvironment"
+      },
+      "CutoutExecute": {
+        "properties": {
+          "contract_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Contract Version",
+            "default": 1
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/CutoutImage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parameters"
+        ],
+        "title": "CutoutExecute"
+      },
+      "CutoutImage": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "source_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32768,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Path"
+          },
+          "user_authorization": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Authorization"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CutoutImage"
+      },
+      "CutoutInstallExecute": {
+        "properties": {
+          "contract_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Contract Version",
+            "default": 1
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/InstallCutout"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parameters"
+        ],
+        "title": "CutoutInstallExecute"
       },
       "Dependency": {
         "properties": {
@@ -8196,14 +8854,12 @@
           },
           "overlay_x": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "Overlay X",
             "default": 0
           },
           "overlay_y": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "Overlay Y",
             "default": 0
@@ -8212,7 +8868,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
@@ -8232,7 +8887,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
@@ -8328,6 +8982,22 @@
         ],
         "title": "ImportMedia"
       },
+      "InstallCutout": {
+        "properties": {
+          "allow_network": {
+            "type": "boolean",
+            "const": true,
+            "title": "Allow Network",
+            "description": "仅当用户明确同意下载和安装可选组件时填 true"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "allow_network"
+        ],
+        "title": "InstallCutout"
+      },
       "Job": {
         "properties": {
           "job_id": {
@@ -8338,6 +9008,22 @@
           "tool_id": {
             "type": "string",
             "title": "Tool Id"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "detect-scenes",
+                  "cutout",
+                  "install-cutout"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
           },
           "status": {
             "type": "string",
@@ -8380,6 +9066,16 @@
               }
             ],
             "title": "Error"
+          },
+          "video_scenes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoSceneResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "speech_processing": {
             "anyOf": [
@@ -8969,7 +9665,6 @@
           },
           "frame_rate": {
             "type": "number",
-            "maximum": 120.0,
             "minimum": 0.0,
             "title": "Frame Rate",
             "description": "视频平均帧率；旧记录或未知帧率为 0，组合输出回退到 30 fps",
@@ -9197,7 +9892,6 @@
           },
           "offset": {
             "type": "integer",
-            "maximum": 268435456.0,
             "minimum": 0.0,
             "title": "Offset",
             "default": 0
@@ -10133,7 +10827,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 2.0
               },
               {
@@ -10147,7 +10840,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 2.0
               },
               {
@@ -10158,7 +10850,6 @@
           },
           "fps": {
             "type": "integer",
-            "maximum": 120.0,
             "minimum": 1.0,
             "title": "Fps",
             "default": 30
@@ -10221,7 +10912,6 @@
           },
           "start_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "minimum": 0.0,
             "title": "Start Seconds",
             "default": 0
@@ -10230,7 +10920,6 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 3600.0,
                 "exclusiveMinimum": 0.0
               },
               {
@@ -10291,14 +10980,12 @@
           },
           "overlay_x": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "Overlay X",
             "default": 0
           },
           "overlay_y": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "Overlay Y",
             "default": 0
@@ -10307,7 +10994,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
@@ -10393,7 +11079,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 2.0
               },
               {
@@ -10517,18 +11202,92 @@
         ],
         "title": "VideoProcessing"
       },
+      "VideoSceneDetect": {
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Artifact Id"
+          },
+          "threshold": {
+            "type": "number",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Threshold",
+            "default": 10
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "artifact_id"
+        ],
+        "title": "VideoSceneDetect"
+      },
+      "VideoSceneExecute": {
+        "properties": {
+          "contract_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Contract Version",
+            "default": 1
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/VideoSceneDetect"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parameters"
+        ],
+        "title": "VideoSceneExecute"
+      },
+      "VideoSceneResult": {
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Artifact Id"
+          },
+          "duration": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Duration"
+          },
+          "cuts": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Cuts"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "artifact_id",
+          "duration",
+          "cuts"
+        ],
+        "title": "VideoSceneResult"
+      },
       "VideoSegment": {
         "properties": {
           "start_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "minimum": 0.0,
             "title": "Start Seconds",
             "default": 0
           },
           "end_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "End Seconds"
           }
@@ -10558,20 +11317,17 @@
           },
           "source_start_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "minimum": 0.0,
             "title": "Source Start Seconds",
             "default": 0
           },
           "source_end_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "Source End Seconds"
           },
           "timeline_start_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "minimum": 0.0,
             "title": "Timeline Start Seconds",
             "default": 0
@@ -10585,14 +11341,12 @@
           },
           "x": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "X",
             "default": 0
           },
           "y": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "Y",
             "default": 0
@@ -10601,7 +11355,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
@@ -10656,14 +11409,12 @@
           },
           "x": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "X",
             "default": 0
           },
           "y": {
             "type": "integer",
-            "maximum": 4096.0,
             "minimum": 0.0,
             "title": "Y",
             "default": 0
@@ -10672,7 +11423,6 @@
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 4096.0,
                 "minimum": 1.0
               },
               {
@@ -10690,7 +11440,6 @@
           },
           "start_seconds": {
             "type": "number",
-            "maximum": 3600.0,
             "minimum": 0.0,
             "title": "Start Seconds",
             "description": "相对剪辑并变速后的输出时间",
@@ -10700,7 +11449,6 @@
             "anyOf": [
               {
                 "type": "number",
-                "maximum": 3600.0,
                 "exclusiveMinimum": 0.0
               },
               {

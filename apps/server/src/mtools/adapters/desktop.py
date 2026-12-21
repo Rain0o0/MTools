@@ -1,9 +1,11 @@
 import ctypes
 import secrets
 import socket
+import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,111 @@ import uvicorn
 
 from mtools.bootstrap.app import create_app
 from mtools.bootstrap.config import Settings
+
+DESKTOP_IDLE_SECONDS = 3600
+
+IDLE_EVENT_SCRIPT = """
+(() => {
+    if (window.__mtoolsIdleTracking) return;
+    window.__mtoolsIdleTracking = true;
+    let route = location.pathname;
+    let editing = false;
+    let previous = 0;
+    const report = (force = false) => {
+        const now = performance.now();
+        if (!force && now - previous < 5000) return;
+        previous = now;
+        window.pywebview?.api?.record_desktop_activity(editing);
+    };
+    const syncRoute = () => {
+        if (route === location.pathname) return;
+        route = location.pathname;
+        editing = false;
+        report(true);
+    };
+    for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'input',
+                        'change', 'drop', 'paste']) {
+        addEventListener(type, event => {
+            if (!event.isTrusted) return;
+            syncRoute();
+            if (route.startsWith('/tools/') && (
+                ['input', 'change', 'drop', 'paste'].includes(type) ||
+                (type === 'pointerdown' && event.target instanceof Element &&
+                    event.target.closest('button, canvas, [role="slider"]'))
+            )) {
+                if (!editing) {
+                    editing = true;
+                    report(true);
+                }
+            }
+            report();
+        }, {passive: true, capture: true});
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) report(true);
+    });
+    window.addEventListener('focus', () => report(true));
+    window.addEventListener('pywebviewready', () => report(true), {once: true});
+    setInterval(syncRoute, 1000);
+    report(true);
+})();
+"""
+
+
+class DesktopIdle:
+    """Track activity from the trusted desktop page, without a system-wide hook."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.last_activity: float | None = None
+        self.editing = False
+
+    def record(self, editing: bool) -> None:
+        with self.lock:
+            self.last_activity = time.monotonic()
+            self.editing = editing
+
+    def eligible(self, idle_seconds: float = DESKTOP_IDLE_SECONDS) -> bool:
+        with self.lock:
+            return (
+                self.last_activity is not None
+                and not self.editing
+                and time.monotonic() - self.last_activity >= idle_seconds
+            )
+
+
+def start_lightweight_tray() -> bool:
+    """Ensure the packaged lightweight tray exists before retiring the full desktop."""
+    if not getattr(sys, "frozen", False):
+        return False
+    executable = Path(sys.executable).with_name("MTools-Lightweight.exe")
+    try:
+        subprocess.Popen(
+            [str(executable)],
+            cwd=executable.parent,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except OSError:
+        return False
+    return True
+
+
+def retire_idle_desktop(
+    idle: DesktopIdle,
+    service: "DesktopService",
+    close_window: Callable[[], object],
+    interval: float,
+) -> bool:
+    """Retire only a ready, quiet window that can return to the packaged tray."""
+    if not idle.eligible(interval) or service.has_active_work() or not idle.eligible(interval):
+        return False
+    if not start_lightweight_tray():
+        return False
+    close_window()
+    return True
 
 
 class DesktopService:
@@ -41,9 +148,10 @@ class DesktopService:
                 "allowed_origins": [self.origin],
             }
         )
+        self.app = create_app(self.settings, desktop_token=self.token)
         self.server = uvicorn.Server(
             uvicorn.Config(
-                create_app(self.settings, desktop_token=self.token),
+                self.app,
                 host="127.0.0.1",
                 port=self.port,
                 access_log=False,
@@ -64,13 +172,20 @@ class DesktopService:
                 raise RuntimeError("MTools 启动未完成，请检查应用目录是否可写后重新打开")
             probe.wait(0.03)
 
-    def close(self) -> None:
+    def close(self, *, drain: bool = False) -> None:
+        self.app.state.drain_media = drain
         self.server.should_exit = True
         if self.thread.ident is not None:
-            self.thread.join(timeout=12)
+            self.thread.join(timeout=None if drain else 12)
         self.socket.close()
         if self.thread.is_alive():
             raise RuntimeError("MTools 正在结束处理中工作，请稍后再打开")
+
+    def has_active_work(self) -> bool:
+        state = self.app.state
+        media = getattr(state, "media", None)
+        lan = getattr(state, "lan", None)
+        return bool((media and media.has_pending_jobs()) or (lan and lan.has_active_transfers()))
 
     def trusted_url(self, url: str) -> bool:
         candidate = urlsplit(url)
@@ -82,6 +197,11 @@ class DesktopBridge:
 
     def __init__(self, window: Any = None) -> None:
         self._window = window
+        self._idle = DesktopIdle()
+
+    def record_desktop_activity(self, editing: bool) -> None:
+        if isinstance(editing, bool):
+            self._idle.record(editing)
 
     def select_media_file(self, kind: str) -> str | None:
         import webview
@@ -90,6 +210,8 @@ class DesktopBridge:
             "image": ("图片文件 (*.png;*.jpg;*.jpeg;*.webp)",),
             "video": ("视频文件 (*.mp4;*.mov;*.mkv;*.webm)",),
             "audio": ("音频文件 (*.mp3;*.wav;*.flac;*.ogg;*.m4a)",),
+            "subtitle": ("字幕文件 (*.srt;*.vtt)",),
+            "speech": ("音视频 (*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.mp4;*.mov;*.mkv;*.webm)",),
         }
         if kind not in filters or self._window is None:
             raise ValueError("不支持此媒体类型")
@@ -116,6 +238,8 @@ def run_desktop(settings: Settings) -> None:
     if not (settings.web_dir / "index.html").is_file():
         raise RuntimeError("软件界面文件不完整，请重新安装或完成桌面构建")
     service = DesktopService(settings)
+    loaded = False
+    stopped = threading.Event()
     try:
         service.start()
         bridge = DesktopBridge()
@@ -154,14 +278,31 @@ def run_desktop(settings: Settings) -> None:
 
             native.Invoke(import_module("System").Action(bind))
 
+        def watch_idle() -> None:
+            while not stopped.wait(10):
+                try:
+                    if retire_idle_desktop(
+                        bridge._idle, service, window.destroy, DESKTOP_IDLE_SECONDS
+                    ):
+                        return
+                except Exception:
+                    continue
+
+        def track_activity() -> None:
+            window.evaluate_js(IDLE_EVENT_SCRIPT)
+
         window.events.request_sent += protect_request
         window.events.loaded += protect_navigation
+        window.events.loaded += track_activity
+        window.events.closed += stopped.set
+        threading.Thread(target=watch_idle, name="mtools-desktop-idle", daemon=True).start()
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["ALLOW_FILE_URLS"] = False
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
         webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
         profile = settings.data_dir / "webview"
         profile.mkdir(parents=True, exist_ok=True)
+        loaded = True
         webview.start(
             gui="edgechromium",
             debug=False,
@@ -170,7 +311,8 @@ def run_desktop(settings: Settings) -> None:
             icon=str(icon),
         )
     finally:
-        service.close()
+        stopped.set()
+        service.close(drain=loaded)
 
 
 def show_startup_error(message: str) -> None:

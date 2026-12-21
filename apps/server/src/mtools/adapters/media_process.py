@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -7,6 +8,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from PIL import Image
 
 from mtools.adapters.video_acceleration import VideoAccelerator
 from mtools.adapters.video_pipeline import TrackInput, WatermarkInput, video_arguments
@@ -22,7 +25,7 @@ from mtools.contracts.media import (
 )
 from mtools.contracts.models import AppError
 
-MAX_FILE = 256 * 1024 * 1024
+MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 FORMATS = "mov,matroska,mp3,wav,flac,ogg,png_pipe,jpeg_pipe,webp_pipe"
 
 
@@ -194,15 +197,12 @@ class MediaProcess:
 
     def inspect(self, path: Path, cancel: threading.Event | None = None) -> MediaInfo:
         if path.suffix.lower() in (".srt", ".vtt"):
-            from mtools.shared.subtitles import parse_subtitles
+            from mtools.shared.subtitles import subtitle_duration
 
-            if path.stat().st_size > 300000:
-                raise AppError(422, "SUBTITLE_LIMIT", "字幕文件不能超过 300 KB")
-            try:
-                cues = parse_subtitles(path.read_text("utf-8-sig"))
-            except UnicodeError as exc:
-                raise AppError(422, "INVALID_SUBTITLE", "字幕须使用 UTF-8 编码") from exc
-            return MediaInfo(kind="subtitle", duration=cues[-1].end)
+            return MediaInfo(kind="subtitle", duration=subtitle_duration(path, cancel))
+        image_formats = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+        if not self.available and path.suffix.lower() in image_formats:
+            return self.inspect_local_image(path, image_formats[path.suffix.lower()])
         if not self.ffprobe:
             raise AppError(503, "MEDIA_UNAVAILABLE", "媒体组件未安装，请查看媒体工具帮助")
         try:
@@ -211,8 +211,6 @@ class MediaProcess:
                     self.ffprobe,
                     "-v",
                     "error",
-                    "-max_alloc",
-                    "67108864",
                     "-protocol_whitelist",
                     "file,pipe",
                     "-format_whitelist",
@@ -227,7 +225,7 @@ class MediaProcess:
             )
             data = json.loads(result)
             streams = data.get("streams", [])
-            if not streams or len(streams) > 8:
+            if not streams:
                 raise ValueError("invalid streams")
             visual = next((item for item in streams if item["codec_type"] == "video"), None)
             audio = any(item["codec_type"] == "audio" for item in streams)
@@ -235,15 +233,13 @@ class MediaProcess:
             frame_rate = 0.0
             image = data["format"]["format_name"] in ("png_pipe", "jpeg_pipe", "webp_pipe")
             width, height = (int(visual["width"]), int(visual["height"])) if visual else (0, 0)
-            if width > 4096 or height > 4096 or width * height > 16_777_216:
-                raise AppError(422, "MEDIA_LIMIT", "画面最长边不能超过 4096 像素")
-            if not image and not 0 < duration <= 3600:
-                raise AppError(422, "MEDIA_LIMIT", "音视频须有有效时长，且不能超过 1 小时")
+            if visual and (width <= 0 or height <= 0):
+                raise ValueError("invalid image dimensions")
+            if not image and (not math.isfinite(duration) or duration <= 0):
+                raise AppError(422, "INVALID_DURATION", "音视频须有有效时长")
             if visual and not image:
                 numerator, denominator = visual.get("avg_frame_rate", "0/1").split("/")
                 frame_rate = float(numerator) / max(float(denominator), 1)
-                if frame_rate > 120:
-                    raise AppError(422, "MEDIA_LIMIT", "视频帧率不能超过 120 帧/秒")
             if not visual and not audio:
                 raise ValueError("no playable stream")
             return MediaInfo(
@@ -258,6 +254,17 @@ class MediaProcess:
             raise AppError(
                 422, "INVALID_MEDIA", "无法读取此文件，请选择受支持且完整的媒体文件"
             ) from exc
+
+    @staticmethod
+    def inspect_local_image(path: Path, expected_format: str) -> MediaInfo:
+        """Allow the optional image tool to use the bundled decoder without FFmpeg."""
+        try:
+            with Image.open(path, formats=[expected_format]) as image:
+                width, height = image.size
+                image.verify()
+            return MediaInfo(kind="image", width=width, height=height)
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise AppError(422, "INVALID_MEDIA", "无法读取此图片，请选择完整的图片文件") from exc
 
     def command(
         self,
@@ -281,8 +288,6 @@ class MediaProcess:
             "-v",
             "error",
             "-y",
-            "-max_alloc",
-            "67108864",
             "-threads",
             "2",
             "-filter_threads",
@@ -343,7 +348,7 @@ class MediaProcess:
                     subtitle_path=subtitle_path,
                 )
             )
-            args.extend(["-threads", "2", "-map_metadata", "-1", "-fs", str(MAX_FILE), str(output)])
+            args.extend(["-threads", "2", "-map_metadata", "-1", str(output)])
             return args
 
         def add_input(path: Path) -> None:
@@ -392,7 +397,10 @@ class MediaProcess:
             args.extend(
                 ["-filter_complex", filters, "-map", "[out]", "-vn", "-ac", "2", "-ar", "44100"]
             )
-            args.extend(["-c:a", "libmp3lame" if output.suffix == ".mp3" else "pcm_s16le"])
+            if output.suffix == ".wav":
+                args.extend(["-c:a", "pcm_s16le", "-rf64", "auto"])
+            else:
+                args.extend(["-c:a", "libmp3lame"])
         else:
             width, height = info.width, info.height
             visual = "[0:v]setpts=PTS-STARTPTS"
@@ -412,8 +420,6 @@ class MediaProcess:
                 if parameters.resize_width:
                     height = round(height * parameters.resize_width / width)
                     width = parameters.resize_width
-                    if height > 4096:
-                        raise AppError(422, "MEDIA_LIMIT", "缩放后最长边不能超过 4096 像素")
                     visual += f",scale={width}:{max(height, 1)}"
             visual += "[main]"
             label = "main"
@@ -438,7 +444,7 @@ class MediaProcess:
                 args.extend(["-q:v", "2"])
         if duration:
             args.extend(["-t", str(duration)])
-        args.extend(["-threads", "2", "-map_metadata", "-1", "-fs", str(MAX_FILE), str(output)])
+        args.extend(["-threads", "2", "-map_metadata", "-1", str(output)])
         return args
 
     def execute(
@@ -456,7 +462,6 @@ class MediaProcess:
         subtitle_path: Path | None = None,
     ) -> VideoProcessing | None:
         """硬件编码失败后以相同输入重试 CPU，取消和总限时不因回退重置。"""
-        started = time.monotonic()
         acceleration = self.acceleration if isinstance(parameters, VideoEdit) else None
         if acceleration:
             acceleration.load()
@@ -480,7 +485,7 @@ class MediaProcess:
                 raise
             if cancel.is_set():
                 raise AppError(409, "JOB_CANCELLED", "处理已取消") from exc
-            acceleration.failed(backend, cancel, started + 300)
+            acceleration.failed(backend, cancel, time.monotonic() + 10)
             self.environment.video_acceleration = acceleration.status
             command = self.command(
                 parameters,
@@ -494,20 +499,27 @@ class MediaProcess:
                 tracks=tracks,
                 subtitle_path=subtitle_path,
             )
-            self.run(command, cancel, timeout=max(0, 300 - (time.monotonic() - started)))
+            self.run(command, cancel)
             return acceleration.result("cpu", fallback=True)
         return acceleration.result(backend) if acceleration else None
 
-    def run(self, command: list[str], cancel: threading.Event, *, timeout: float = 300) -> None:
+    def run(
+        self,
+        command: list[str],
+        cancel: threading.Event,
+        *,
+        timeout: float | None = None,
+        stdout: int = subprocess.DEVNULL,
+    ) -> None:
         if cancel.is_set():
             raise AppError(409, "JOB_CANCELLED", "处理已取消")
-        if timeout <= 0:
-            raise AppError(504, "MEDIA_TIMEOUT", "处理超过 5 分钟，请缩短文件或降低分辨率")
+        if timeout is not None and timeout <= 0:
+            raise AppError(504, "MEDIA_TIMEOUT", "当前处理步骤超时，请重试")
         started = time.monotonic()
         with subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=stdout,
             stderr=subprocess.DEVNULL,
             **process_options(),
         ) as process:
@@ -515,10 +527,8 @@ class MediaProcess:
                 while process.poll() is None:
                     if cancel.wait(0.1):
                         raise AppError(409, "JOB_CANCELLED", "处理已取消")
-                    if time.monotonic() - started > timeout:
-                        raise AppError(
-                            504, "MEDIA_TIMEOUT", "处理超过 5 分钟，请缩短文件或降低分辨率"
-                        )
+                    if timeout is not None and time.monotonic() - started > timeout:
+                        raise AppError(504, "MEDIA_TIMEOUT", "当前处理步骤超时，请重试")
                 if process.returncode:
                     raise AppError(422, "MEDIA_FAILED", "文件处理失败，请检查格式或调整参数")
             finally:

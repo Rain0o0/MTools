@@ -34,6 +34,12 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> dict[str, bytes]:
         ("蓝色.png", "color=blue:s=96x64", ["-frames:v", "1"]),
         ("红色.png", "color=red:s=16x16", ["-frames:v", "1"]),
         ("视频.mp4", "color=blue:s=96x64:r=10:d=2", ["-c:v", "libx264", "-pix_fmt", "yuv420p"]),
+        (
+            "切点.mp4",
+            "color=black:s=96x64:r=10:d=1[a];color=white:s=96x64:r=10:d=1[b];"
+            "[a][b]concat=n=2:v=1:a=0",
+            ["-c:v", "libx264", "-pix_fmt", "yuv420p"],
+        ),
     ):
         subprocess.run(
             [
@@ -79,6 +85,27 @@ def wait_job(client: TestClient, job_id: str) -> dict[str, object]:
             return value
         time.sleep(0.05)
     raise AssertionError("媒体任务没有在限时内结束")
+
+
+def test_video_scene_detection(authenticated: TestClient, samples: dict[str, bytes]) -> None:
+    client = authenticated
+    route = "/api/v1/tools/video-editor/operations/detect-scenes/execute"
+    for name, expected in (("切点.mp4", [1.0]), ("视频.mp4", [])):
+        source = upload(client, name, samples[name])
+        response = client.post(route, json={"parameters": {"artifact_id": source["artifact_id"]}})
+        assert response.status_code == 202, response.text
+        job = Job.model_validate(wait_job(client, response.json()["job_id"]))
+        assert job.status == "succeeded", job
+        assert job.tool_id == "video-editor" and job.operation_id == "detect-scenes"
+        assert job.result is None and job.video_scenes is not None
+        assert job.video_scenes.cuts == expected
+        assert job.video_scenes.duration == 2
+        assert job.video_scenes.artifact_id == source["artifact_id"]
+    image = upload(client, "蓝色.png", samples["蓝色.png"])
+    invalid = client.post(route, json={"parameters": {"artifact_id": image["artifact_id"]}})
+    assert invalid.status_code == 422
+    missing = client.post(route, json={"parameters": {"artifact_id": "1" * 32}})
+    assert missing.status_code == 404
 
 
 def test_image_crop_overlay_pixels_and_private_files(
@@ -288,7 +315,14 @@ def test_missing_components_and_unusable_programs(
     media = MediaWorkspace(tmp_path)
     assert not media.process.available
     registry = assemble_tools(Settings(data_dir=tmp_path), media)
-    assert registry.entries["image-editor"].status == "unavailable"
+    assert registry.entries["image-editor"].status == "available"
+    assert set(registry.entries["image-editor"].available_operations) == {
+        "cutout",
+        "cutout-environment",
+        "install-cutout",
+    }
+    assert "import" in registry.entries["media-library"].available_operations
+    assert registry.entries["video-editor"].status == "unavailable"
     assert registry.entries["json-formatter"].status == "available"
     monkeypatch.setattr(
         "mtools.adapters.media_process.find_program", lambda name: str(tmp_path / "broken.exe")
@@ -312,6 +346,7 @@ def test_shared_input_and_real_mcp_media_call(tmp_path: Path, samples: dict[str,
         media = MediaWorkspace(tmp_path)
         token = actor.set("ui:user")
         item = media.save(samples["蓝色.png"], "中文.png")
+        video = media.save(samples["切点.mp4"], "切点.mp4")
         actor.reset(token)
         env = {**os.environ, "MTOOLS_DATA_DIR": str(tmp_path)}
         async with stdio_client(
@@ -323,6 +358,7 @@ def test_shared_input_and_real_mcp_media_call(tmp_path: Path, samples: dict[str,
                 assert {
                     "mtools_image_editor__edit_v1",
                     "mtools_video_editor__edit_v1",
+                    "mtools_video_editor__detect_scenes_v1",
                     "mtools_audio_editor__edit_v1",
                 } <= discovered
                 read = await session.call_tool(
@@ -352,6 +388,22 @@ def test_shared_input_and_real_mcp_media_call(tmp_path: Path, samples: dict[str,
                 else:
                     raise AssertionError(str(status))
                 assert media.get_job(job_id, "ui:user").status == "succeeded"
+                detected = await session.call_tool(
+                    "mtools_video_editor__detect_scenes_v1", {"artifact_id": video.artifact_id}
+                )
+                assert not detected.isError and detected.structuredContent
+                for _ in range(100):
+                    status = await session.call_tool(
+                        "mtools_media_library__status_v1",
+                        {"resource_id": detected.structuredContent["job_id"]},
+                    )
+                    assert status.structuredContent
+                    if status.structuredContent["status"] not in ("queued", "running"):
+                        break
+                    await asyncio.sleep(0.05)
+                outcome = status.structuredContent
+                assert outcome and outcome["status"] == "succeeded", status
+                assert outcome["video_scenes"]["cuts"] == [1.0]
                 assert not (
                     await session.call_tool("mtools_image_editor__edit_v1", arguments)
                 ).isError
@@ -408,11 +460,16 @@ def test_running_cancel_and_atomic_capacity(
         assert len(list(media.files.iterdir())) == 1
     finally:
         media.close()
-    for number in range(7):
-        media.reserve(f"{number:032x}")
+    monkeypatch.setattr(
+        "mtools.platform.media_workspace.shutil.disk_usage",
+        lambda path: SimpleNamespace(free=128 * 1024 * 1024),
+    )
+    media.reserve("a" * 32, 48 * 1024 * 1024)
+    media.reserve("b" * 32)
     with pytest.raises(AppError) as exceeded:
-        media.reserve("f" * 32)
+        media.reserve("f" * 32, 32 * 1024 * 1024)
     assert exceeded.value.code == "MEDIA_QUOTA"
+    assert exceeded.value.status == 507
 
 
 def test_process_timeout_cancel_and_probe_output_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -443,7 +500,11 @@ def test_process_timeout_cancel_and_probe_output_limit(monkeypatch: pytest.Monke
         "mtools.adapters.media_process.time", SimpleNamespace(monotonic=lambda: next(clock_values))
     )
     with pytest.raises(AppError) as timed_out:
-        media.run([sys.executable, "-c", "import time; time.sleep(10)"], threading.Event())
+        media.run(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            threading.Event(),
+            timeout=300,
+        )
     assert timed_out.value.code == "MEDIA_TIMEOUT" and processes[-1].poll() is not None
 
 

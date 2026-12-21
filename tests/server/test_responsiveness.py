@@ -38,7 +38,10 @@ def test_desktop_bridge_exposes_dialog_without_native_window_graph(
     inject_pywebview("edgechromium", window)
     assert loaded.wait(2)
     functions = json.loads(scripts[-1])
-    assert functions == [{"func": "select_media_file", "params": ["kind"]}]
+    assert {item["func"]: item["params"] for item in functions} == {
+        "record_desktop_activity": ["editing"],
+        "select_media_file": ["kind"],
+    }
 
 
 @pytest.mark.parametrize("method", ["PUT", "PATCH"])

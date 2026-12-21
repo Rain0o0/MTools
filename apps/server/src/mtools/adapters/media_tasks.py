@@ -8,9 +8,9 @@ import time
 import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, BinaryIO
 
-from mtools.adapters.media_process import FORMATS, MAX_FILE, MediaProcess, process_options
+from mtools.adapters.media_process import FORMATS, MediaProcess, process_options
 from mtools.contracts.media import MediaInfo, SpeechProcessing, VideoProcessing
 from mtools.contracts.media_tasks import (
     SpeechEnvironment,
@@ -19,7 +19,7 @@ from mtools.contracts.media_tasks import (
     VideoConcat,
 )
 from mtools.contracts.models import AppError
-from mtools.shared.subtitles import parse_subtitles
+from mtools.shared.subtitles import parse_subtitle_file, parse_subtitles, subtitle_duration
 
 QWEN_MODEL = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
 QWEN_URL = f"https://huggingface.co/Qwen/{QWEN_MODEL}"
@@ -36,8 +36,6 @@ def concatenate(
     """统一画面、帧率和音轨后按列表顺序拼接，共用实测编码与 CPU 回退。"""
     if not process.ffmpeg:
         raise AppError(503, "MEDIA_UNAVAILABLE", "请安装 FFmpeg 后重新检测")
-    if sum(info.duration for _, info in sources) > 3600:
-        raise AppError(422, "MEDIA_LIMIT", "拼接总时长不能超过 1 小时")
     width = parameters.width or sources[0][1].width
     height = parameters.height or sources[0][1].height
     width, height = width + width % 2, height + height % 2
@@ -45,7 +43,6 @@ def concatenate(
     if acceleration:
         acceleration.load()
     backend = acceleration.status.backend if acceleration else "cpu"
-    started = time.monotonic()
 
     def command(cpu: bool = False) -> list[str]:
         selected = "cpu" if cpu else backend
@@ -59,8 +56,6 @@ def concatenate(
             "2",
             "-filter_complex_threads",
             "1",
-            "-max_alloc",
-            "67108864",
         ]
         if acceleration:
             args.extend(acceleration.input_options(selected))
@@ -113,8 +108,6 @@ def concatenate(
                 "-1",
                 "-threads",
                 "2",
-                "-fs",
-                str(MAX_FILE),
                 str(output),
             ]
         )
@@ -125,8 +118,8 @@ def concatenate(
     except AppError as exc:
         if not acceleration or backend == "cpu" or exc.code != "MEDIA_FAILED":
             raise
-        acceleration.failed(backend, cancel, started + 300)
-        process.run(command(True), cancel, timeout=max(0, 300 - (time.monotonic() - started)))
+        acceleration.failed(backend, cancel, time.monotonic() + 10)
+        process.run(command(True), cancel)
         return acceleration.result("cpu", fallback=True)
     return acceleration.result(backend) if acceleration else None
 
@@ -326,11 +319,6 @@ class SpeechProcess:
                         raise AppError(
                             504, "SPEECH_TIMEOUT", "语音处理超过 30 分钟，请缩短素材或字幕"
                         )
-                    if (
-                        sum(path.stat().st_size for path in folder.iterdir() if path.is_file())
-                        >= MAX_FILE
-                    ):
-                        raise AppError(413, "MEDIA_LIMIT", "语音临时文件超过 256 MiB，请缩短素材")
                 if child.returncode:
                     error_path = folder / "error.json"
                     code = "SPEECH_FAILED"
@@ -371,7 +359,7 @@ class SpeechProcess:
         deadline = time.monotonic() + 1800
         with TemporaryDirectory(prefix="speech-", dir=output.parent) as temporary:
             folder = Path(temporary)
-            audio = folder / "input.wav"
+            audio = folder / "input.pcm"
             process.run(
                 [
                     str(process.ffmpeg),
@@ -396,8 +384,8 @@ class SpeechProcess:
                     "pcm_s16le",
                     "-threads",
                     "2",
-                    "-fs",
-                    str(MAX_FILE),
+                    "-f",
+                    "s16le",
                     str(audio),
                 ],
                 cancel,
@@ -415,21 +403,25 @@ class SpeechProcess:
                 cancel,
                 deadline,
             )
-            if not output.is_file() or output.stat().st_size > 300000:
-                raise AppError(422, "SUBTITLE_LIMIT", "识别结果为空或超过字幕大小上限")
-            parse_subtitles(output.read_text("utf-8"))
+            if not output.is_file():
+                raise AppError(422, "INVALID_SUBTITLE", "未生成有效字幕")
+            subtitle_duration(output, cancel)
             return processing
 
     def synthesize(
         self,
         process: MediaProcess,
         parameters: SubtitleSpeech,
-        text: str,
+        text: str | Path,
         output: Path,
         cancel: threading.Event,
     ) -> SpeechProcessing:
         engine = self.select(parameters)
-        cues = parse_subtitles(text, speech=True)
+        cues = (
+            parse_subtitle_file(text, speech=True, cancel=cancel)
+            if isinstance(text, Path)
+            else parse_subtitles(text, speech=True)
+        )
         deadline = time.monotonic() + 1800
         with TemporaryDirectory(prefix="speech-", dir=output.parent) as temporary:
             folder = Path(temporary)
@@ -449,9 +441,8 @@ class SpeechProcess:
                 cancel,
                 deadline,
             )
-            joined = folder / "timeline.wav"
-            with wave.open(str(joined), "wb") as timeline:
-                timeline.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+            joined = folder / "timeline.pcm"
+            with joined.open("wb") as timeline:
                 position = 0
                 for index, cue in enumerate(cues):
                     if cancel.is_set():
@@ -500,7 +491,7 @@ class SpeechProcess:
                             422, "SPEECH_CUE_TOO_LONG", "语音超出相邻字幕时段，请延长字幕时间。"
                         )
                     if target > position:
-                        self.silence(timeline, target - position)
+                        self.silence(timeline, target - position, cancel, deadline)
                     with wave.open(str(normalized), "rb") as audio:
                         count = audio.getnframes()
                         if target + count > round(cue.end * 24000) + 240:
@@ -510,11 +501,18 @@ class SpeechProcess:
                                 f"第 {index + 1} 条配音无法完整放入字幕时段，请延长时间。",
                             )
                         while data := audio.readframes(24000):
-                            timeline.writeframesraw(data)
+                            timeline.write(data)
                     position = target + count
                     clip.unlink()
                     normalized.unlink()
-                self.silence(timeline, max(0, round(cues[-1].end * 24000) - position))
+                self.silence(
+                    timeline, max(0, round(cues[-1].end * 24000) - position), cancel, deadline
+                )
+            encoder = (
+                ["-c:a", "pcm_s16le", "-rf64", "auto"]
+                if output.suffix == ".wav"
+                else ["-c:a", "libmp3lame"]
+            )
             process.run(
                 [
                     str(process.ffmpeg),
@@ -522,14 +520,17 @@ class SpeechProcess:
                     "-v",
                     "error",
                     "-y",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    "24000",
+                    "-ac",
+                    "1",
                     "-i",
                     str(joined),
-                    "-c:a",
-                    "libmp3lame" if output.suffix == ".mp3" else "pcm_s16le",
+                    *encoder,
                     "-map_metadata",
                     "-1",
-                    "-fs",
-                    str(MAX_FILE),
                     str(output),
                 ],
                 cancel,
@@ -538,8 +539,12 @@ class SpeechProcess:
         return processing
 
     @staticmethod
-    def silence(stream: wave.Wave_write, frames: int) -> None:
+    def silence(stream: BinaryIO, frames: int, cancel: threading.Event, deadline: float) -> None:
         while frames:
+            if cancel.is_set():
+                raise AppError(409, "JOB_CANCELLED", "处理已取消")
+            if time.monotonic() >= deadline:
+                raise AppError(504, "SPEECH_TIMEOUT", "配音处理超时，请缩短字幕中的空白时段")
             count = min(frames, 24000)
-            stream.writeframesraw(bytes(count * 2))
+            stream.write(bytes(count * 2))
             frames -= count

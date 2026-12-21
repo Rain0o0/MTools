@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from importlib.resources import files
 from typing import cast
 
@@ -5,6 +6,7 @@ from pydantic import BaseModel
 
 from mtools.bootstrap.config import Settings
 from mtools.contracts.audio_studio import StudioEnvironment, StudioTask
+from mtools.contracts.image_cutout import CutoutEnvironment, CutoutImage, InstallCutout
 from mtools.contracts.media import (
     Artifact,
     ArtifactChunk,
@@ -19,6 +21,7 @@ from mtools.contracts.media import (
     ReadArtifact,
     ResourceRef,
     VideoEdit,
+    VideoSceneDetect,
 )
 from mtools.contracts.media_tasks import (
     SpeechEnvironment,
@@ -69,7 +72,22 @@ def assemble_tools(
     settings: Settings,
     media: MediaWorkspace | None = None,
     lan: LanTransferService | None = None,
+    *,
+    deferred_media: Callable[[], MediaWorkspace] | None = None,
+    deferred_lan: Callable[[], LanTransferService] | None = None,
 ) -> ToolRegistry:
+    def local_media() -> MediaWorkspace:
+        if deferred_media is not None:
+            return deferred_media()
+        assert media is not None
+        return media
+
+    def local_lan() -> LanTransferService:
+        if deferred_lan is not None:
+            return deferred_lan()
+        assert lan is not None
+        return lan
+
     bindings = [
         ("json_formatter", "format", OperationHandler(JsonParameters, JsonResult, json_operation)),
         ("text_diff", "compare", OperationHandler(DiffParameters, DiffResult, diff_operation)),
@@ -125,7 +143,7 @@ def assemble_tools(
             },
         )
     )
-    if media:
+    if media or deferred_media:
         for package, model in (
             ("image_editor", ImageEdit),
             ("video_editor", VideoEdit),
@@ -134,80 +152,30 @@ def assemble_tools(
             tool_id = package.replace("_", "-")
 
             def submit(parameters: BaseModel, target: str = tool_id) -> Job:
-                return media.submit(target, cast(ImageEdit | VideoEdit | AudioEdit, parameters))
-
-            registrations.append(
-                ToolRegistration(
-                    Manifest.model_validate_json(
-                        files(f"mtools.tools.tool_{package}")
-                        .joinpath("manifest.json")
-                        .read_text("utf-8")
-                    ),
-                    {"edit": OperationHandler(model, Job, submit)},
-                )
-            )
-        registrations.append(
-            ToolRegistration(
-                Manifest.model_validate_json(
-                    files("mtools.tools.tool_media_library")
-                    .joinpath("manifest.json")
-                    .read_text("utf-8")
-                ),
-                {
-                    "environment": OperationHandler(
-                        EmptyParameters, MediaEnvironment, lambda p: media.environment()
-                    ),
-                    "import": OperationHandler(
-                        ImportMedia,
-                        Artifact,
-                        lambda p: media.import_base64(
-                            cast(ImportMedia, p).name, cast(ImportMedia, p).content_base64
-                        ),
-                    ),
-                    "read": OperationHandler(
-                        ReadArtifact,
-                        ArtifactChunk,
-                        lambda p: media.read(
-                            cast(ReadArtifact, p).artifact_id, cast(ReadArtifact, p).offset
-                        ),
-                    ),
-                    "sources": OperationHandler(
-                        EmptyParameters, ArtifactList, lambda p: media.list_sources()
-                    ),
-                    "jobs": OperationHandler(EmptyParameters, JobList, lambda p: media.list_jobs()),
-                    "status": OperationHandler(
-                        ResourceRef, Job, lambda p: media.get_job(cast(ResourceRef, p).resource_id)
-                    ),
-                    "cancel": OperationHandler(
-                        ResourceRef,
-                        Job,
-                        lambda p: media.cancel_job(cast(ResourceRef, p).resource_id),
-                    ),
-                    "clear": OperationHandler(EmptyParameters, JobList, lambda p: media.clear()),
-                },
-            )
-        )
-        for package, task_model, operation in (
-            ("video_concat", VideoConcat, "concat"),
-            ("speech_transcriber", SpeechTranscribe, "transcribe"),
-            ("subtitle_speaker", SubtitleSpeech, "synthesize"),
-            ("audio_studio", StudioTask, "run"),
-        ):
-
-            def submit_task(parameters: BaseModel, target: str = package.replace("_", "-")) -> Job:
-                return media.submit(
-                    target,
-                    cast(VideoConcat | SpeechTranscribe | SubtitleSpeech | StudioTask, parameters),
+                return local_media().submit(
+                    target, cast(ImageEdit | VideoEdit | AudioEdit, parameters)
                 )
 
-            handlers = {operation: OperationHandler(task_model, Job, submit_task)}
-            if package == "audio_studio":
-                handlers["environment"] = OperationHandler(
-                    EmptyParameters, StudioEnvironment, lambda p: media.studio.environment()
+            handlers = {"edit": OperationHandler(model, Job, submit)}
+            if tool_id == "image-editor":
+                handlers["cutout"] = OperationHandler(
+                    CutoutImage,
+                    Job,
+                    lambda p: local_media().submit("image-editor", cast(CutoutImage, p)),
                 )
-            elif package != "video_concat":
-                handlers["environment"] = OperationHandler(
-                    EmptyParameters, SpeechEnvironment, lambda p: media.speech.environment()
+                handlers["install-cutout"] = OperationHandler(
+                    InstallCutout,
+                    Job,
+                    lambda p: local_media().submit("image-editor", cast(InstallCutout, p)),
+                )
+                handlers["cutout-environment"] = OperationHandler(
+                    EmptyParameters, CutoutEnvironment, lambda p: local_media().cutout.environment()
+                )
+            if tool_id == "video-editor":
+                handlers["detect-scenes"] = OperationHandler(
+                    VideoSceneDetect,
+                    Job,
+                    lambda p: local_media().submit("video-editor", cast(VideoSceneDetect, p)),
                 )
             registrations.append(
                 ToolRegistration(
@@ -219,7 +187,86 @@ def assemble_tools(
                     handlers,
                 )
             )
-    if lan:
+        registrations.append(
+            ToolRegistration(
+                Manifest.model_validate_json(
+                    files("mtools.tools.tool_media_library")
+                    .joinpath("manifest.json")
+                    .read_text("utf-8")
+                ),
+                {
+                    "environment": OperationHandler(
+                        EmptyParameters, MediaEnvironment, lambda p: local_media().environment()
+                    ),
+                    "import": OperationHandler(
+                        ImportMedia,
+                        Artifact,
+                        lambda p: local_media().import_base64(
+                            cast(ImportMedia, p).name, cast(ImportMedia, p).content_base64
+                        ),
+                    ),
+                    "read": OperationHandler(
+                        ReadArtifact,
+                        ArtifactChunk,
+                        lambda p: local_media().read(
+                            cast(ReadArtifact, p).artifact_id, cast(ReadArtifact, p).offset
+                        ),
+                    ),
+                    "sources": OperationHandler(
+                        EmptyParameters, ArtifactList, lambda p: local_media().list_sources()
+                    ),
+                    "jobs": OperationHandler(
+                        EmptyParameters, JobList, lambda p: local_media().list_jobs()
+                    ),
+                    "status": OperationHandler(
+                        ResourceRef,
+                        Job,
+                        lambda p: local_media().get_job(cast(ResourceRef, p).resource_id),
+                    ),
+                    "cancel": OperationHandler(
+                        ResourceRef,
+                        Job,
+                        lambda p: local_media().cancel_job(cast(ResourceRef, p).resource_id),
+                    ),
+                    "clear": OperationHandler(
+                        EmptyParameters, JobList, lambda p: local_media().clear()
+                    ),
+                },
+            )
+        )
+        for package, task_model, operation in (
+            ("video_concat", VideoConcat, "concat"),
+            ("speech_transcriber", SpeechTranscribe, "transcribe"),
+            ("subtitle_speaker", SubtitleSpeech, "synthesize"),
+            ("audio_studio", StudioTask, "run"),
+        ):
+
+            def submit_task(parameters: BaseModel, target: str = package.replace("_", "-")) -> Job:
+                return local_media().submit(
+                    target,
+                    cast(VideoConcat | SpeechTranscribe | SubtitleSpeech | StudioTask, parameters),
+                )
+
+            handlers = {operation: OperationHandler(task_model, Job, submit_task)}
+            if package == "audio_studio":
+                handlers["environment"] = OperationHandler(
+                    EmptyParameters, StudioEnvironment, lambda p: local_media().studio.environment()
+                )
+            elif package != "video_concat":
+                handlers["environment"] = OperationHandler(
+                    EmptyParameters, SpeechEnvironment, lambda p: local_media().speech.environment()
+                )
+            registrations.append(
+                ToolRegistration(
+                    Manifest.model_validate_json(
+                        files(f"mtools.tools.tool_{package}")
+                        .joinpath("manifest.json")
+                        .read_text("utf-8")
+                    ),
+                    handlers,
+                )
+            )
+    if lan or deferred_lan:
         registrations.append(
             ToolRegistration(
                 Manifest.model_validate_json(
@@ -229,18 +276,18 @@ def assemble_tools(
                 ),
                 {
                     "start": OperationHandler(
-                        LanStart, LanTransfer, lambda p: lan.start(cast(LanStart, p))
+                        LanStart, LanTransfer, lambda p: local_lan().start(cast(LanStart, p))
                     ),
                     "status": OperationHandler(
-                        LanRef, LanTransfer, lambda p: lan.status(cast(LanRef, p))
+                        LanRef, LanTransfer, lambda p: local_lan().status(cast(LanRef, p))
                     ),
                     "stop": OperationHandler(
-                        LanRef, LanTransfer, lambda p: lan.stop(cast(LanRef, p))
+                        LanRef, LanTransfer, lambda p: local_lan().stop(cast(LanRef, p))
                     ),
                 },
             )
         )
-    elif media:
+    elif media or deferred_media:
         registrations.append(
             ToolRegistration(
                 Manifest.model_validate_json(
@@ -274,8 +321,9 @@ def assemble_tools(
             [],
         )
     if media and not media.process.available:
+        image = registry.entries["image-editor"]
+        image.available_operations = [op for op in image.available_operations if op != "edit"]
         for tool_id in (
-            "image-editor",
             "video-editor",
             "audio-editor",
             "video-concat",
@@ -290,6 +338,4 @@ def assemble_tools(
                     media.process.environment.message,
                     [],
                 )
-        library = registry.entries["media-library"]
-        library.available_operations = [op for op in library.available_operations if op != "import"]
     return registry

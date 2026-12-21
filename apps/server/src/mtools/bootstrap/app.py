@@ -99,6 +99,8 @@ def create_app(settings: Settings | None = None, desktop_token: str | None = Non
             if getattr(app.state, "lan", None) is not None:
                 await anyio.to_thread.run_sync(app.state.lan.close)
             if hasattr(app.state, "media"):
+                if getattr(app.state, "drain_media", False):
+                    await anyio.to_thread.run_sync(app.state.media.drain)
                 await anyio.to_thread.run_sync(app.state.media.close)
             sessions.items.clear()
             for handler in logger.handlers[:]:

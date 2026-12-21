@@ -28,8 +28,8 @@ def video_arguments(
     if any(start >= info.duration or end > info.duration + 0.05 for start, end in intervals):
         raise AppError(422, "INVALID_INTERVAL", "截取时间超出文件时长")
     duration = sum(end - start for start, end in intervals) / p.speed
-    if not 0 < duration <= 3600:
-        raise AppError(422, "MEDIA_LIMIT", "变速后的视频总时长必须在 0–3600 秒以内")
+    if duration <= 0:
+        raise AppError(422, "INVALID_INTERVAL", "变速后的成片时长必须大于零")
     audio = info.has_audio and not p.muted
     if audio and max(p.fade_in_seconds, p.fade_out_seconds) > duration:
         raise AppError(422, "INVALID_FADE", "音频淡入淡出不能超过输出时长")
@@ -86,8 +86,6 @@ def video_arguments(
     if p.resize_width:
         height = max(1, round(height * p.resize_width / width))
         width = p.resize_width
-        if height > 4096:
-            raise AppError(422, "MEDIA_LIMIT", "缩放后最长边不能超过 4096 像素")
         transforms.append(f"scale={width}:{height}")
     if p.brightness != 0 or p.contrast != 1 or p.saturation != 1 or p.grayscale:
         saturation = 0 if p.grayscale else p.saturation

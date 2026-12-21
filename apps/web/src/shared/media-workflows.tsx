@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { errorText, request } from './api';
 import type { Schemas } from './api';
-import { JobResult } from './media-workbench';
+import { usePlatform } from '../platform/context';
+import { JobResult, selectLocalMedia } from './media-workbench';
 
 type Workflow = 'video-concat' | 'speech-transcriber' | 'subtitle-speaker';
 type Artifact = Schemas['Artifact'];
 const active = new Set(['queued', 'running', 'cancel_requested']);
 const descriptions = {
-  'video-concat':
-    '按列表顺序拼接 2–16 段视频，自动统一画面和音轨，输出 MP4。总时长最多 1 小时。',
+  'video-concat': '按列表顺序拼接 2–16 段视频，自动统一画面和音轨，输出 MP4。',
   'speech-transcriber':
     '使用本地 Whisper 识别音频或视频中的声音，生成带时间轴的字幕；素材不上传至识别服务。',
   'subtitle-speaker':
@@ -16,6 +16,7 @@ const descriptions = {
 };
 
 export default function MediaWorkflows({ tool }: { tool: Workflow }) {
+  const { capabilities } = usePlatform();
   const [sources, setSources] = useState<Artifact[]>([]);
   const [library, setLibrary] = useState<Artifact[]>([]);
   const [environment, setEnvironment] =
@@ -116,6 +117,26 @@ export default function MediaWorkflows({ tool }: { tool: Workflow }) {
       setSources((value) => (concat ? [...value, ...items] : items.slice(-1)));
       if (tts) setText('');
       setLibrary((value) => [...items, ...value]);
+    } catch (value) {
+      setError(errorText(value));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addLocalOriginal() {
+    if (concat && sources.length >= 16) return;
+    setBusy(true);
+    setError('');
+    try {
+      const item = await selectLocalMedia(
+        concat ? 'video' : tts ? 'subtitle' : 'speech',
+      );
+      if (!item) return;
+      if (!validKind(item)) throw new Error('文件类型与当前工具不符。');
+      setSources((value) => (concat ? [...value, item].slice(0, 16) : [item]));
+      setLibrary((value) => [item, ...value]);
+      if (tts) setText('');
     } catch (value) {
       setError(errorText(value));
     } finally {
@@ -235,9 +256,18 @@ export default function MediaWorkflows({ tool }: { tool: Workflow }) {
               }}
             />
           </label>
+          {capabilities?.mode === 'desktop' && (
+            <button
+              type="button"
+              disabled={concat && sources.length >= 16}
+              onClick={() => void addLocalOriginal()}
+            >
+              引用本机原文件（不复制）
+            </button>
+          )}
           <p className="muted">
-            文件导入 MTools 资源库，原文件不覆盖。音视频单文件最多 256
-            MiB，字幕最多 300 KB。
+            本机引用不复制文件。上传副本单文件最多 256 MiB，字幕副本最多 300
+            KB。
           </p>
           <label className="media-field">
             从资源库选择
@@ -329,7 +359,6 @@ export default function MediaWorkflows({ tool }: { tool: Workflow }) {
                 <input
                   type="number"
                   min={2}
-                  max={4096}
                   value={width}
                   onChange={(event) => setWidth(event.target.value)}
                 />
@@ -339,7 +368,6 @@ export default function MediaWorkflows({ tool }: { tool: Workflow }) {
                 <input
                   type="number"
                   min={2}
-                  max={4096}
                   value={height}
                   onChange={(event) => setHeight(event.target.value)}
                 />
@@ -349,7 +377,6 @@ export default function MediaWorkflows({ tool }: { tool: Workflow }) {
                 <input
                   type="number"
                   min={1}
-                  max={120}
                   required
                   value={fps}
                   onChange={(event) => setFps(Number(event.target.value))}

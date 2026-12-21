@@ -47,7 +47,7 @@ function NumberField({
   value,
   change,
   min = 0,
-  max = 4096,
+  max,
   step = 1,
   optional = false,
 }: {
@@ -189,9 +189,11 @@ export function VideoTracks({
   duration,
   addTrack,
   addSubtitle,
+  addLocal,
 }: Props & {
   addTrack: (file: File, kind: 'video' | 'image' | 'audio') => void;
   addSubtitle: (file: File) => void;
+  addLocal?: (kind: 'video' | 'image' | 'audio' | 'subtitle') => void;
 }) {
   function update(index: number, patch: Partial<Track>) {
     change({
@@ -205,7 +207,7 @@ export function VideoTracks({
     <section className="video-composition" aria-label="多轨时间线">
       <h3>多轨时间线（{value.tracks.length}/8）</h3>
       <p className="muted">
-        上传视频、图片或音频片段，分别设置素材起止和成片起点。视频与图片按添加顺序叠放，音频与主轨混音。
+        引用原件或上传视频、图片、音频片段，分别设置素材起止和成片起点。视频与图片按添加顺序叠放，音频与主轨混音。
       </p>
       {value.tracks.map((track, index) => (
         <fieldset className="video-composition-item" key={track.key}>
@@ -221,7 +223,6 @@ export function VideoTracks({
             <NumberField
               label="素材开始（秒）"
               value={track.source_start_seconds}
-              max={3600}
               step={0.01}
               change={(v) => update(index, { source_start_seconds: v ?? 0 })}
             />
@@ -229,7 +230,6 @@ export function VideoTracks({
               label="素材结束（秒）"
               value={track.source_end_seconds}
               min={0.01}
-              max={3600}
               step={0.01}
               change={(v) => update(index, { source_end_seconds: v ?? 0.01 })}
             />
@@ -253,20 +253,17 @@ export function VideoTracks({
                 <NumberField
                   label="左侧位置（像素）"
                   value={track.x}
-                  max={4096}
                   change={(v) => update(index, { x: v ?? 0 })}
                 />
                 <NumberField
                   label="顶部位置（像素）"
                   value={track.y}
-                  max={4096}
                   change={(v) => update(index, { y: v ?? 0 })}
                 />
                 <NumberField
                   label="输出宽度（像素，可留空）"
                   value={track.width}
                   min={1}
-                  max={4096}
                   optional
                   change={(v) => update(index, { width: v })}
                 />
@@ -318,10 +315,26 @@ export function VideoTracks({
           </label>
         ))}
       </div>
+      {addLocal && (
+        <div className="media-row">
+          {(['video', 'image', 'audio'] as const).map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={value.tracks.length >= 8}
+              onClick={() => addLocal(kind)}
+            >
+              引用本机
+              {kind === 'video' ? '视频' : kind === 'image' ? '图片' : '音频'}
+              轨道
+            </button>
+          ))}
+        </div>
+      )}
       <h3>字幕烧录</h3>
       <p className="muted">
-        上传 UTF-8 SRT 或 WebVTT 字幕，时间按最终成片计算；FFmpeg 需启用
-        libass。
+        引用原件或上传 UTF-8 SRT 或 WebVTT 字幕，时间按最终成片计算；FFmpeg
+        需启用 libass。
       </p>
       <label className="media-upload">
         {value.subtitle_name || '选择字幕文件'}
@@ -335,6 +348,11 @@ export function VideoTracks({
           }}
         />
       </label>
+      {addLocal && (
+        <button type="button" onClick={() => addLocal('subtitle')}>
+          引用本机字幕原文件
+        </button>
+      )}
       {value.subtitle_id && (
         <button
           type="button"

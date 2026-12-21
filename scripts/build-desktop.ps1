@@ -12,6 +12,7 @@ pnpm --dir apps/web build
 if ($LASTEXITCODE -ne 0) { throw '界面构建失败' }
 uv run --frozen --group desktop-build pyinstaller --clean --noconfirm --distpath $destination --workpath build/desktop deploy/mtools.spec
 if ($LASTEXITCODE -ne 0) { throw '桌面软件构建失败' }
+& (Join-Path $PSScriptRoot 'build-windows-entry.ps1') -PackageDirectory $target
 uv run --frozen --group desktop-build python scripts/verify_windows_icon.py --directory $target
 if ($LASTEXITCODE -ne 0) { throw '桌面图标校验失败' }
 

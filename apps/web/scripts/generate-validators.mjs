@@ -29,6 +29,7 @@ const names = [
   'MediaEnvironment',
   'SpeechEnvironment',
   'StudioEnvironment',
+  'CutoutEnvironment',
   'LanFile',
   'LanTransfer',
 ];

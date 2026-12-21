@@ -3,7 +3,7 @@
   "tool_id": "image-editor",
   "version": "2.0.0",
   "name": "图片编辑",
-  "description": "裁剪、缩放、旋转图片，叠加图片水印并导出。",
+  "description": "裁剪、缩放、旋转图片，叠加图片水印，或用可选组件移除背景。",
   "category": "媒体工具",
   "tags": [
     "图片",
@@ -36,6 +36,52 @@
       "idempotent": false,
       "timeout_seconds": 20,
       "max_input_bytes": 16000
+    },
+    {
+      "operation_id": "cutout",
+      "title": "移除图片背景",
+      "description": "对一张已授权的图片做本地抠图，生成透明 PNG。优先用 artifact_id；用户明确指定的本机绝对路径可通过 source_path 提交。原文件不修改，图片不上传。不自动安装组件；若返回 CUTOUT_INSTALL_REQUIRED，先用 cutout-environment 查看下载量并征得用户同意，再调用 install-cutout。通过 media-library/status 查看任务。",
+      "effects": "write",
+      "ai_authorization": "prompt",
+      "ai_callable": true,
+      "contract_version": 1,
+      "input_schema": "#/components/schemas/CutoutImage",
+      "output_schema": "#/components/schemas/Job",
+      "execution": "job",
+      "cancellable": true,
+      "idempotent": false,
+      "timeout_seconds": 20,
+      "max_input_bytes": 16000
+    },
+    {
+      "operation_id": "cutout-environment",
+      "title": "查询抠图组件",
+      "description": "只读查询本机抠图组件是否已安装以及尚需下载的字节数，不下载。",
+      "effects": "read-only",
+      "ai_authorization": "prompt",
+      "ai_callable": true,
+      "contract_version": 1,
+      "input_schema": "#/components/schemas/EmptyParameters",
+      "output_schema": "#/components/schemas/CutoutEnvironment",
+      "idempotent": true,
+      "timeout_seconds": 20,
+      "max_input_bytes": 1000
+    },
+    {
+      "operation_id": "install-cutout",
+      "title": "安装可选抠图组件",
+      "description": "仅当用户明确同意联网下载安装时调用，并传 allow_network=true。下载校验后的 CPU 运行库与模型，不接收或上传图片。完成后可离线使用 cutout。",
+      "effects": "external",
+      "ai_authorization": "prompt",
+      "ai_callable": true,
+      "contract_version": 1,
+      "input_schema": "#/components/schemas/InstallCutout",
+      "output_schema": "#/components/schemas/Job",
+      "execution": "job",
+      "cancellable": true,
+      "idempotent": false,
+      "timeout_seconds": 20,
+      "max_input_bytes": 1000
     }
   ],
   "ui": {

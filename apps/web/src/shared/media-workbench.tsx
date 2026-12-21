@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import type { Ref } from 'react';
 import { Link } from 'react-router-dom';
 import { usePlatform } from '../platform/context';
 import { errorText, request } from './api';
 import type { Schemas } from './api';
+import { ImageCutoutPanel } from './image-cutout';
 import {
   initialComposition,
   VideoAdjustments,
@@ -11,15 +13,20 @@ import {
   VideoWatermarks,
 } from './video-composition';
 import type { VideoComposition } from './video-composition';
+import { VideoScenePanel } from './video-scenes';
 
 type Artifact = Schemas['Artifact'];
+export type LocalMediaKind =
+  'image' | 'video' | 'audio' | 'subtitle' | 'speech';
 type Kind = 'image' | 'video' | 'audio';
 type SourceTarget = 'source' | 'overlay';
 
 declare global {
   interface Window {
     pywebview?: {
-      api: { select_media_file: (kind: Kind) => Promise<string | null> };
+      api: {
+        select_media_file: (kind: LocalMediaKind) => Promise<string | null>;
+      };
     };
   }
 }
@@ -31,7 +38,24 @@ const accepted = {
 };
 const active = new Set(['queued', 'running', 'cancel_requested']);
 
-export function MediaPreview({ artifact }: { artifact: Artifact }) {
+export async function selectLocalMedia(kind: LocalMediaKind) {
+  if (!window.pywebview)
+    throw new Error('本机原文件引用仅在 MTools 桌面版可用。');
+  const path = await window.pywebview.api.select_media_file(kind);
+  if (!path) return undefined;
+  return request('/media/local-source', 'Artifact', {
+    method: 'POST',
+    body: JSON.stringify({ path }),
+  });
+}
+
+export function MediaPreview({
+  artifact,
+  videoRef,
+}: {
+  artifact: Artifact;
+  videoRef?: Ref<HTMLVideoElement>;
+}) {
   const url = `/api/v1/artifacts/${artifact.artifact_id}/content`;
   if (artifact.info.kind === 'subtitle')
     return <p>字幕已生成，可下载后编辑或用于字幕配音。</p>;
@@ -39,7 +63,13 @@ export function MediaPreview({ artifact }: { artifact: Artifact }) {
     return <img className="media-preview" src={url} alt={artifact.name} />;
   if (artifact.info.kind === 'video')
     return (
-      <video className="media-preview" src={url} controls preload="metadata" />
+      <video
+        ref={videoRef}
+        className="media-preview"
+        src={url}
+        controls
+        preload="metadata"
+      />
     );
   return (
     <audio className="media-audio" src={url} controls preload="metadata" />
@@ -117,7 +147,7 @@ function Numeric({
   value,
   change,
   min = 0,
-  max = 4096,
+  max,
   step = 1,
 }: {
   label: string;
@@ -146,7 +176,14 @@ function Numeric({
 }
 
 export default function MediaWorkbench({ kind }: { kind: Kind }) {
-  const { capabilities } = usePlatform();
+  const { capabilities, catalog } = usePlatform();
+  const imageEntry = catalog?.items.find(
+    (item) => item.manifest.tool_id === 'image-editor',
+  );
+  const editUnavailable =
+    kind === 'image' &&
+    imageEntry &&
+    !imageEntry.available_operations.includes('edit');
   const retention = capabilities?.artifact_retention_hours ?? 24;
   const [source, setSource] = useState<Artifact>();
   const [overlay, setOverlay] = useState<Artifact>();
@@ -189,6 +226,7 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
       : Number(end === '' ? (source?.info.duration ?? 0) : end) -
         Number(start)) / composition.speed;
   const mounted = useRef(true);
+  const sourceVideo = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -239,7 +277,10 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
       if (extra) {
         setOverlay(item);
         setOverlayWidth(
-          Math.min(item.info.width || 100, source?.info.width || 4096),
+          Math.min(
+            item.info.width || 100,
+            source?.info.width || item.info.width || 100,
+          ),
         );
       } else {
         setSource(item);
@@ -269,6 +310,57 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
     }
   }
 
+  function attachTrack(item: Artifact, trackKind: Kind) {
+    if (item.info.kind !== trackKind)
+      throw new Error('轨道素材格式与所选轨道类型不符。');
+    setComposition((value) => ({
+      ...value,
+      tracks: [
+        ...value.tracks,
+        {
+          key: crypto.randomUUID(),
+          name: item.name,
+          artifact_id: item.artifact_id,
+          kind: trackKind,
+          source_start_seconds: 0,
+          source_end_seconds: trackKind === 'image' ? 5 : item.info.duration,
+          timeline_start_seconds: 0,
+          volume: 1,
+          x: 0,
+          y: 0,
+          width: null,
+          opacity: 1,
+        },
+      ],
+    }));
+  }
+
+  function attachSubtitle(item: Artifact) {
+    if (item.info.kind !== 'subtitle')
+      throw new Error('请选择有效的 SRT 或 WebVTT 字幕。');
+    setComposition((value) => ({
+      ...value,
+      subtitle_id: item.artifact_id,
+      subtitle_name: item.name,
+    }));
+  }
+
+  async function addLocalCompositionMedia(kind: Kind | 'subtitle') {
+    setBusy(true);
+    setError('');
+    try {
+      const item = await selectLocalMedia(kind);
+      if (!item) return;
+      if (kind === 'subtitle') attachSubtitle(item);
+      else attachTrack(item, kind);
+      setNotice('已引用本机原文件，不复制。');
+    } catch (value) {
+      setError(errorText(value));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function addTimelineTrack(
     file: File,
     trackKind: 'video' | 'image' | 'audio',
@@ -289,28 +381,7 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
           body: file,
         },
       );
-      if (item.info.kind !== trackKind)
-        throw new Error('轨道素材格式与所选轨道类型不符。');
-      setComposition((value) => ({
-        ...value,
-        tracks: [
-          ...value.tracks,
-          {
-            key: crypto.randomUUID(),
-            name: item.name,
-            artifact_id: item.artifact_id,
-            kind: trackKind,
-            source_start_seconds: 0,
-            source_end_seconds: trackKind === 'image' ? 5 : item.info.duration,
-            timeline_start_seconds: 0,
-            volume: 1,
-            x: 0,
-            y: 0,
-            width: null,
-            opacity: 1,
-          },
-        ],
-      }));
+      attachTrack(item, trackKind);
     } catch (value) {
       setError(errorText(value));
     } finally {
@@ -335,13 +406,7 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
           body: file,
         },
       );
-      if (item.info.kind !== 'subtitle')
-        throw new Error('请选择有效的 SRT 或 WebVTT 字幕。');
-      setComposition((value) => ({
-        ...value,
-        subtitle_id: item.artifact_id,
-        subtitle_name: item.name,
-      }));
+      attachSubtitle(item);
     } catch (value) {
       setError(errorText(value));
     } finally {
@@ -359,14 +424,10 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
     setBusy(true);
     setError('');
     try {
-      const path = await window.pywebview.api.select_media_file(
+      const item = await selectLocalMedia(
         extra && kind !== 'audio' ? 'image' : extra ? 'audio' : kind,
       );
-      if (!path) return;
-      const item = await request('/media/local-source', 'Artifact', {
-        method: 'POST',
-        body: JSON.stringify({ path }),
-      });
+      if (!item) return;
       if (extra) setOverlay(item);
       else {
         setSource(item);
@@ -479,11 +540,11 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
         (s) => s.end_seconds <= (s.start_seconds ?? 0),
       ) ||
         tracksOutOfBounds ||
-        outputDuration <= 0 ||
-        outputDuration > 3600)
+        !Number.isFinite(outputDuration) ||
+        outputDuration <= 0)
     ) {
       setError(
-        '请检查片段和轨道时间；轨道须位于成片范围内，变速后的总时长须在 0–3600 秒以内。',
+        '请检查片段和轨道时间；轨道须位于成片范围内，且变速后的时长必须大于零。',
       );
       return;
     }
@@ -628,7 +689,11 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
           </p>
           {source ? (
             <>
-              <MediaPreview artifact={source} />
+              <MediaPreview
+                key={source.artifact_id}
+                artifact={source}
+                videoRef={sourceVideo}
+              />
               <p className="media-file-name">
                 {source.name} ·{' '}
                 {source.source_type === 'local'
@@ -713,6 +778,52 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
         </section>
         <section className="panel media-options">
           <h2>编辑选项</h2>
+          {kind === 'image' && (
+            <ImageCutoutPanel
+              key={source?.artifact_id}
+              artifactId={source?.artifact_id}
+              disabled={busy || (!!job && active.has(job.status))}
+              onJob={(value) => {
+                setError('');
+                setNotice('');
+                setJob(value);
+              }}
+            />
+          )}
+          {kind === 'video' && source && (
+            <VideoScenePanel
+              key={source.artifact_id}
+              artifactId={source.artifact_id}
+              canAdd={composition.segments.length < 16}
+              seek={(seconds) => {
+                const video = sourceVideo.current;
+                if (video && video.readyState > 0) {
+                  video.pause();
+                  video.currentTime = seconds;
+                  return true;
+                }
+                return false;
+              }}
+              add={(start_seconds, end_seconds) =>
+                setComposition((value) =>
+                  value.segments.length >= 16
+                    ? value
+                    : {
+                        ...value,
+                        segments: [
+                          ...value.segments,
+                          { start_seconds, end_seconds },
+                        ],
+                      },
+                )
+              }
+            />
+          )}
+          {editUnavailable && (
+            <p className="muted">
+              裁剪、水印等普通编辑需要 FFmpeg，不影响抠图。
+            </p>
+          )}
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -720,13 +831,18 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
             }}
           >
             <fieldset
-              disabled={!source || busy || (!!job && active.has(job.status))}
+              disabled={
+                !source ||
+                busy ||
+                editUnavailable ||
+                (!!job && active.has(job.status))
+              }
             >
               {kind === 'video' && (
                 <VideoTimeline
                   value={composition}
                   change={setComposition}
-                  duration={source?.info.duration || 3600}
+                  duration={source?.info.duration ?? 0}
                 />
               )}
               {kind === 'video' && (
@@ -738,6 +854,11 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
                     void addTimelineTrack(file, trackKind)
                   }
                   addSubtitle={(file) => void addSubtitle(file)}
+                  addLocal={
+                    capabilities?.mode === 'desktop'
+                      ? (type) => void addLocalCompositionMedia(type)
+                      : undefined
+                  }
                 />
               )}
               {kind !== 'image' &&
@@ -749,14 +870,14 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
                         label="开始时间（秒）"
                         value={start}
                         change={setStart}
-                        max={source?.info.duration || 3600}
+                        max={source?.info.duration ?? 0}
                         step={0.01}
                       />
                       <Numeric
                         label="结束时间（秒，留空到结尾）"
                         value={end}
                         change={setEnd}
-                        max={source?.info.duration || 3600}
+                        max={source?.info.duration ?? 0}
                         step={0.01}
                       />
                     </div>
@@ -904,7 +1025,7 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
                         setOverlayWidth(
                           Math.min(
                             item.info.width || 100,
-                            source?.info.width || 4096,
+                            source?.info.width || overlay?.info.width || 100,
                           ),
                         );
                         setLibraryTarget(undefined);
@@ -939,7 +1060,6 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
                           label="叠加开始位置（秒）"
                           value={delay}
                           change={setDelay}
-                          max={3600}
                           step={0.01}
                         />
                         <Numeric
@@ -1082,8 +1202,9 @@ export default function MediaWorkbench({ kind }: { kind: Kind }) {
         <summary>使用帮助与限制</summary>
         <p>
           所有坐标以像素计，相对裁剪、旋转和缩放后的画面。叠加图片必须完整放在画面内。视频输出
-          MP4，音频混音以主音轨的截取时长为准；过长的淡入淡出会缩短到片段时长。单次处理最多
-          5 分钟，可在任务页取消。临时文件保留 {retention} 小时，请及时下载。
+          MP4，音频混音以主音轨的截取时长为准；过长的淡入淡出会缩短到片段时长。
+          处理可在任务页取消。仅上传副本设文件大小上限；临时文件保留 {retention}{' '}
+          小时，请及时下载。
         </p>
         <p>
           媒体组件安装和重新检测入口位于<Link to="/jobs">任务页</Link>

@@ -27,9 +27,9 @@ class VideoConcat(Contract):
     user_authorization: Authorization | None = Field(
         default=None, description="兼容旧客户端的可选任务备注，不用于审批或权限判断。"
     )
-    width: int | None = Field(default=None, ge=2, le=4096, description="留空沿用首段画面大小。")
-    height: int | None = Field(default=None, ge=2, le=4096)
-    fps: int = Field(default=30, ge=1, le=120)
+    width: int | None = Field(default=None, ge=2, description="留空沿用首段画面大小。")
+    height: int | None = Field(default=None, ge=2)
+    fps: int = Field(default=30, ge=1)
 
     @model_validator(mode="after")
     def valid_sources(self) -> "VideoConcat":

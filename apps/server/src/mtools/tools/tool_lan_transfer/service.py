@@ -374,6 +374,10 @@ class LanTransferService:
         with transfer.io_lock:
             transfer.stream.close()
 
+    def has_active_transfers(self) -> bool:
+        with self.lock:
+            return any(transfer.status == "active" for transfer in self.transfers.values())
+
     def close(self) -> None:
         with self.lock:
             self.closed = True

@@ -39,7 +39,6 @@ class MediaInfo(Contract):
     frame_rate: float = Field(
         default=0,
         ge=0,
-        le=120,
         allow_inf_nan=False,
         description="视频平均帧率；旧记录或未知帧率为 0，组合输出回退到 30 fps",
     )
@@ -74,10 +73,10 @@ class ArtifactPersistence(Contract):
 
 
 class Crop(Contract):
-    x: int = Field(default=0, ge=0, le=4096)
-    y: int = Field(default=0, ge=0, le=4096)
-    width: int = Field(ge=1, le=4096)
-    height: int = Field(ge=1, le=4096)
+    x: int = Field(default=0, ge=0)
+    y: int = Field(default=0, ge=0)
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
 
 
 def validate_media_sources(
@@ -120,11 +119,11 @@ class ImageEdit(Contract):
             "兼容旧客户端的可选备注，不再用于权限或审批判断；无需包含单独的同意/授权措辞。"
         ),
     )
-    overlay_x: int = Field(default=0, ge=0, le=4096)
-    overlay_y: int = Field(default=0, ge=0, le=4096)
-    overlay_width: int | None = Field(default=None, ge=1, le=4096)
+    overlay_x: int = Field(default=0, ge=0)
+    overlay_y: int = Field(default=0, ge=0)
+    overlay_width: int | None = Field(default=None, ge=1)
     opacity: float = Field(default=1, ge=0.01, le=1, allow_inf_nan=False)
-    resize_width: int | None = Field(default=None, ge=1, le=4096)
+    resize_width: int | None = Field(default=None, ge=1)
     rotate: Literal[0, 90, 180, 270] = 0
     output_format: Literal["png", "jpg", "webp"] = "png"
 
@@ -141,8 +140,8 @@ class ImageEdit(Contract):
 
 
 class VideoSegment(Contract):
-    start_seconds: float = Field(default=0, ge=0, le=3600, allow_inf_nan=False)
-    end_seconds: float = Field(gt=0, le=3600, allow_inf_nan=False)
+    start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    end_seconds: float = Field(gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def valid_interval(self) -> "VideoSegment":
@@ -154,14 +153,14 @@ class VideoSegment(Contract):
 class VideoWatermark(Contract):
     artifact_id: ResourceId | None = None
     source_path: str | None = Field(default=None, min_length=1, max_length=32768)
-    x: int = Field(default=0, ge=0, le=4096)
-    y: int = Field(default=0, ge=0, le=4096)
-    width: int | None = Field(default=None, ge=1, le=4096)
+    x: int = Field(default=0, ge=0)
+    y: int = Field(default=0, ge=0)
+    width: int | None = Field(default=None, ge=1)
     opacity: float = Field(default=1, ge=0.01, le=1, allow_inf_nan=False)
     start_seconds: float = Field(
-        default=0, ge=0, le=3600, allow_inf_nan=False, description="相对剪辑并变速后的输出时间"
+        default=0, ge=0, allow_inf_nan=False, description="相对剪辑并变速后的输出时间"
     )
-    end_seconds: float | None = Field(default=None, gt=0, le=3600, allow_inf_nan=False)
+    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def valid_source_and_interval(self) -> "VideoWatermark":
@@ -175,13 +174,13 @@ class VideoWatermark(Contract):
 class VideoTrack(Contract):
     artifact_id: ResourceId
     kind: Literal["video", "image", "audio"]
-    source_start_seconds: float = Field(default=0, ge=0, le=3600, allow_inf_nan=False)
-    source_end_seconds: float = Field(gt=0, le=3600, allow_inf_nan=False)
-    timeline_start_seconds: float = Field(default=0, ge=0, le=3600, allow_inf_nan=False)
+    source_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    source_end_seconds: float = Field(gt=0, allow_inf_nan=False)
+    timeline_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
     volume: float = Field(default=1, ge=0, le=4, allow_inf_nan=False)
-    x: int = Field(default=0, ge=0, le=4096)
-    y: int = Field(default=0, ge=0, le=4096)
-    width: int | None = Field(default=None, ge=1, le=4096)
+    x: int = Field(default=0, ge=0)
+    y: int = Field(default=0, ge=0)
+    width: int | None = Field(default=None, ge=1)
     opacity: float = Field(default=1, ge=0.01, le=1, allow_inf_nan=False)
 
     @model_validator(mode="after")
@@ -202,8 +201,8 @@ class VideoEdit(Contract):
             "仅限本地文件，不接受 UNC/网络路径。"
         ),
     )
-    start_seconds: float = Field(default=0, ge=0, le=3600, allow_inf_nan=False)
-    end_seconds: float | None = Field(default=None, gt=0, le=3600, allow_inf_nan=False)
+    start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     crop: Crop | None = None
     overlay_id: ResourceId | None = None
     overlay_source_path: str | None = Field(
@@ -220,9 +219,9 @@ class VideoEdit(Contract):
             "兼容旧客户端的可选备注，不再用于权限或审批判断；无需包含单独的同意/授权措辞。"
         ),
     )
-    overlay_x: int = Field(default=0, ge=0, le=4096)
-    overlay_y: int = Field(default=0, ge=0, le=4096)
-    overlay_width: int | None = Field(default=None, ge=1, le=4096)
+    overlay_x: int = Field(default=0, ge=0)
+    overlay_y: int = Field(default=0, ge=0)
+    overlay_width: int | None = Field(default=None, ge=1)
     opacity: float = Field(default=1, ge=0.01, le=1, allow_inf_nan=False)
     muted: bool = False
     segments: list[VideoSegment] = Field(
@@ -244,7 +243,7 @@ class VideoEdit(Contract):
     rotate: Literal[0, 90, 180, 270] = 0
     flip_horizontal: bool = False
     flip_vertical: bool = False
-    resize_width: int | None = Field(default=None, ge=2, le=4096)
+    resize_width: int | None = Field(default=None, ge=2)
     speed: float = Field(default=1, ge=0.25, le=4, allow_inf_nan=False)
     brightness: float = Field(default=0, ge=-1, le=1, allow_inf_nan=False)
     contrast: float = Field(default=1, ge=0, le=2, allow_inf_nan=False)
@@ -265,8 +264,6 @@ class VideoEdit(Contract):
         )
         if self.segments and (self.start_seconds != 0 or self.end_seconds is not None):
             raise ValueError("多片段模式不能同时指定单段开始或结束时间")
-        if sum(s.end_seconds - s.start_seconds for s in self.segments) > 3600:
-            raise ValueError("所选片段总时长不能超过 3600 秒")
         if len(self.watermarks) + bool(self.overlay_id or self.overlay_source_path) > 8:
             raise ValueError("水印总数不能超过 8 个")
         if self.end_seconds is not None and self.end_seconds <= self.start_seconds:
@@ -285,8 +282,8 @@ class AudioEdit(Contract):
             "仅限本地文件，不接受 UNC/网络路径。"
         ),
     )
-    start_seconds: float = Field(default=0, ge=0, le=3600, allow_inf_nan=False)
-    end_seconds: float | None = Field(default=None, gt=0, le=3600, allow_inf_nan=False)
+    start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     overlay_id: ResourceId | None = None
     overlay_source_path: str | None = Field(
         default=None,
@@ -302,7 +299,7 @@ class AudioEdit(Contract):
             "兼容旧客户端的可选备注，不再用于权限或审批判断；无需包含单独的同意/授权措辞。"
         ),
     )
-    overlay_start_seconds: float = Field(default=0, ge=0, le=3600, allow_inf_nan=False)
+    overlay_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
     volume: float = Field(default=1, ge=0, le=4, allow_inf_nan=False)
     overlay_volume: float = Field(default=0.5, ge=0, le=4, allow_inf_nan=False)
     fade_in_seconds: float = Field(default=0, ge=0, le=30, allow_inf_nan=False)
@@ -333,6 +330,23 @@ class VideoExecute(Contract):
     parameters: VideoEdit
 
 
+class VideoSceneDetect(Contract):
+    artifact_id: ResourceId
+    threshold: float = Field(default=10, ge=1, le=50, allow_inf_nan=False)
+
+
+class VideoSceneExecute(Contract):
+    contract_version: Literal[1] = 1
+    parameters: VideoSceneDetect
+
+
+class VideoSceneResult(Contract):
+    artifact_id: ResourceId
+    duration: float = Field(gt=0, allow_inf_nan=False)
+    cuts: list[float] = Field(max_length=500)
+    truncated: bool = False
+
+
 class AudioExecute(Contract):
     contract_version: Literal[1] = 1
     parameters: AudioEdit
@@ -349,7 +363,7 @@ class ImportMedia(Contract):
 
 class ReadArtifact(Contract):
     artifact_id: ResourceId
-    offset: int = Field(default=0, ge=0, le=268_435_456)
+    offset: int = Field(default=0, ge=0)
 
 
 class ArtifactChunk(Contract):
@@ -374,6 +388,7 @@ class SpeechProcessing(Contract):
 class Job(Contract):
     job_id: ResourceId
     tool_id: str
+    operation_id: Literal["detect-scenes", "cutout", "install-cutout"] | None = None
     status: Literal[
         "queued", "running", "cancel_requested", "succeeded", "failed", "cancelled", "interrupted"
     ]
@@ -381,6 +396,7 @@ class Job(Contract):
     created_at: str
     result: Artifact | None = None
     error: str | None = None
+    video_scenes: VideoSceneResult | None = None
     speech_processing: SpeechProcessing | None = None
     video_processing: VideoProcessing | None = Field(
         default=None, description="视频完成时的实际编码方式；fallback=true 表示硬件失败后改用 CPU"

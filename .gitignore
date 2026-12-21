@@ -25,6 +25,7 @@ build/
 /logs/
 /tmp/
 /artifacts/
+/*.lnk
 Thumbs.db
 .DS_Store
 *.tsbuildinfo

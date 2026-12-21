@@ -6,8 +6,9 @@ import anyio
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse
 
-from mtools.adapters.media_process import MAX_FILE
+from mtools.adapters.media_process import MAX_UPLOAD_BYTES
 from mtools.contracts.audio_studio import StudioEnvironment, StudioExecute
+from mtools.contracts.image_cutout import CutoutEnvironment, CutoutExecute, CutoutInstallExecute
 from mtools.contracts.media import (
     Artifact,
     ArtifactChunk,
@@ -24,6 +25,7 @@ from mtools.contracts.media import (
     ResourceExecute,
     SourceRegistration,
     VideoExecute,
+    VideoSceneExecute,
 )
 from mtools.contracts.media_tasks import (
     SpeechEnvironment,
@@ -211,16 +213,27 @@ def register_media_routes(app: FastAPI) -> None:
             raise AppError(422, "INVALID_MEDIA", "请选择支持的图片、视频或音频格式")
         media = workspace()
         path = media.file_path(uuid4().hex, suffix)
+        declared = request.headers.get("content-length")
+        try:
+            reserved_bytes = int(declared) if declared is not None else MAX_UPLOAD_BYTES
+        except ValueError as exc:
+            raise AppError(400, "INVALID_CONTENT_LENGTH", "上传长度声明无效") from exc
+        if reserved_bytes < 0 or reserved_bytes > MAX_UPLOAD_BYTES:
+            raise AppError(413, "REQUEST_TOO_LARGE", "上传副本单文件不能超过 256 MiB")
         async with app.state.upload_lock:
-            await anyio.to_thread.run_sync(media.reserve, path.stem)
+            await anyio.to_thread.run_sync(media.reserve, path.stem, reserved_bytes)
             try:
                 size = 0
                 with anyio.fail_after(120):
                     async with await anyio.open_file(path, "xb") as stream:
                         async for chunk in request.stream():
                             size += len(chunk)
-                            if size > MAX_FILE:
-                                raise AppError(413, "REQUEST_TOO_LARGE", "单文件不能超过 256 MiB")
+                            if size > MAX_UPLOAD_BYTES:
+                                raise AppError(
+                                    413, "REQUEST_TOO_LARGE", "上传副本单文件不能超过 256 MiB"
+                                )
+                            if declared is not None and size > reserved_bytes:
+                                raise AppError(400, "INVALID_CONTENT_LENGTH", "上传长度超过声明值")
                             await stream.write(chunk)
                     info = await anyio.to_thread.run_sync(media.process.inspect, path)
                     return await anyio.to_thread.run_sync(
@@ -379,6 +392,57 @@ def register_media_routes(app: FastAPI) -> None:
         )
 
     @app.post(
+        "/api/v1/tools/image-editor/operations/cutout/execute", response_model=Job, status_code=202
+    )
+    async def cutout(body: CutoutExecute, request: Request) -> Job:
+        return cast(
+            Job,
+            await app.state.runtime.execute(
+                "image-editor",
+                "cutout",
+                body.parameters.model_dump(),
+                "ui",
+                request.state.request_id,
+                owner(request),
+            ),
+        )
+
+    @app.post(
+        "/api/v1/tools/image-editor/operations/install-cutout/execute",
+        response_model=Job,
+        status_code=202,
+    )
+    async def install_cutout(body: CutoutInstallExecute, request: Request) -> Job:
+        return cast(
+            Job,
+            await app.state.runtime.execute(
+                "image-editor",
+                "install-cutout",
+                body.parameters.model_dump(),
+                "ui",
+                request.state.request_id,
+                owner(request),
+            ),
+        )
+
+    @app.post(
+        "/api/v1/tools/image-editor/operations/cutout-environment/execute",
+        response_model=CutoutEnvironment,
+    )
+    async def cutout_environment(body: EmptyExecute, request: Request) -> CutoutEnvironment:
+        return cast(
+            CutoutEnvironment,
+            await app.state.runtime.execute(
+                "image-editor",
+                "cutout-environment",
+                body.parameters.model_dump(),
+                "ui",
+                request.state.request_id,
+                owner(request),
+            ),
+        )
+
+    @app.post(
         "/api/v1/tools/video-editor/operations/edit/execute", response_model=Job, status_code=202
     )
     async def video(body: VideoExecute, request: Request) -> Job:
@@ -387,6 +451,24 @@ def register_media_routes(app: FastAPI) -> None:
             await app.state.runtime.execute(
                 "video-editor",
                 "edit",
+                body.parameters.model_dump(),
+                "ui",
+                request.state.request_id,
+                owner(request),
+            ),
+        )
+
+    @app.post(
+        "/api/v1/tools/video-editor/operations/detect-scenes/execute",
+        response_model=Job,
+        status_code=202,
+    )
+    async def video_scenes(body: VideoSceneExecute, request: Request) -> Job:
+        return cast(
+            Job,
+            await app.state.runtime.execute(
+                "video-editor",
+                "detect-scenes",
                 body.parameters.model_dump(),
                 "ui",
                 request.state.request_id,

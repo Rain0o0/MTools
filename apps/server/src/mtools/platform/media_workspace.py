@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import sqlite3
 import sys
 import threading
@@ -19,9 +20,12 @@ from uuid import uuid4
 
 from mtools import __version__
 from mtools.adapters.audio_studio import AudioStudio
-from mtools.adapters.media_process import MAX_FILE, MediaProcess
+from mtools.adapters.image_cutout import ImageCutout
+from mtools.adapters.media_process import MAX_UPLOAD_BYTES, MediaProcess
 from mtools.adapters.media_tasks import SpeechProcess, concatenate
+from mtools.adapters.video_scenes import detect_scenes
 from mtools.contracts.audio_studio import StudioTask
+from mtools.contracts.image_cutout import CutoutImage, InstallCutout
 from mtools.contracts.media import (
     Artifact,
     ArtifactChunk,
@@ -33,16 +37,20 @@ from mtools.contracts.media import (
     MediaEnvironment,
     MediaInfo,
     VideoEdit,
+    VideoSceneDetect,
 )
 from mtools.contracts.media_tasks import MediaSource, SpeechTranscribe, SubtitleSpeech, VideoConcat
 from mtools.contracts.models import AppError
 from mtools.platform.invocation import actor
 
+DISK_RESERVE = 64 * 1024 * 1024
+DISK_FULL = "媒体工作区所在磁盘空间不足，请释放磁盘空间后重试"
 TERMINAL = ("succeeded", "failed", "cancelled", "interrupted")
-MediaParameters = (
+MediaEditParameters = (
     ImageEdit | VideoEdit | AudioEdit | VideoConcat | SpeechTranscribe | SubtitleSpeech | StudioTask
 )
-MEDIA_MODELS: dict[str, type[MediaParameters]] = {
+MediaParameters = MediaEditParameters | VideoSceneDetect | CutoutImage | InstallCutout
+MEDIA_MODELS: dict[str, type[MediaEditParameters]] = {
     "image-editor": ImageEdit,
     "video-editor": VideoEdit,
     "audio-editor": AudioEdit,
@@ -99,6 +107,7 @@ class MediaWorkspace:
         logger: logging.Logger | None = None,
         *,
         yovoice_home: Path | None = None,
+        idle_worker_seconds: float | None = None,
     ) -> None:
         self.retention_hours = retention_hours
         self.logger = logger
@@ -119,6 +128,7 @@ class MediaWorkspace:
         self.database = self.root / "workspace.sqlite3"
         self.process = MediaProcess(self.root / "video-acceleration.json")
         self.speech = SpeechProcess(data_dir)
+        self.cutout = ImageCutout(data_dir)
         default_home = (
             data_dir / "yovoice"
             if getattr(sys, "frozen", False)
@@ -130,6 +140,8 @@ class MediaWorkspace:
         self.thread: threading.Thread | None = None
         self.lock_file: Any = None
         self.worker_mutex = threading.Lock()
+        self.lifecycle_lock = threading.Lock()
+        self.idle_worker_seconds = idle_worker_seconds
         self.started_at = time.time()
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -169,8 +181,11 @@ class MediaWorkspace:
             db.close()
 
     def start(self) -> None:
-        self.thread = threading.Thread(target=self.schedule, name="mtools-media", daemon=True)
-        self.thread.start()
+        with self.lifecycle_lock:
+            if self.stop.is_set() or self.thread is not None:
+                return
+            self.thread = threading.Thread(target=self.schedule, name="mtools-media", daemon=True)
+            self.thread.start()
 
     def identity(self, cookie: str | None) -> tuple[str, str]:
         if cookie and len(cookie) == 97:
@@ -240,19 +255,24 @@ class MediaWorkspace:
 
     def quota(self) -> None:
         with self.transaction() as db:
-            self.check_space(db, MAX_FILE)
+            self.check_space(db, 0)
 
     def check_space(self, db: sqlite3.Connection, requested: int) -> None:
-        reservations = {row["id"]: row["size"] for row in db.execute("SELECT * FROM reservations")}
-        used = sum(
-            path.stat().st_size
-            for path in self.files.iterdir()
-            if path.is_file() and path.stem not in reservations
-        )
-        if used + sum(reservations.values()) + requested > 2 * 1024**3:
-            raise AppError(413, "MEDIA_QUOTA", "媒体空间不足，请清理已下载的记录后重试")
+        """Reserve space for copies against free disk, not against an arbitrary library quota."""
+        pending = 0
+        for row in db.execute("SELECT id,size FROM reservations WHERE size > 0"):
+            written = 0
+            for path in self.files.glob(f"{row['id']}.*"):
+                try:
+                    written = path.stat().st_size
+                except FileNotFoundError:
+                    continue
+                break
+            pending += max(0, row["size"] - written)
+        if shutil.disk_usage(self.files).free < DISK_RESERVE + pending + requested:
+            raise AppError(507, "MEDIA_QUOTA", DISK_FULL)
 
-    def reserve(self, resource_id: str, size: int = MAX_FILE) -> None:
+    def reserve(self, resource_id: str, size: int = 0) -> None:
         with self.transaction() as db:
             self.check_space(db, size)
             db.execute(
@@ -265,7 +285,7 @@ class MediaWorkspace:
 
     def save(self, content: bytes, name: str, owner: str | None = None) -> Artifact:
         suffix = name.rsplit(".", 1)[-1].lower()
-        if suffix not in MEDIA_TYPES or not content or len(content) > MAX_FILE:
+        if suffix not in MEDIA_TYPES or not content or len(content) > MAX_UPLOAD_BYTES:
             raise AppError(422, "INVALID_MEDIA", "请选择支持的媒体格式，单文件不超过 256 MiB")
         artifact_id = uuid4().hex
         self.reserve(artifact_id, len(content))
@@ -297,8 +317,6 @@ class MediaWorkspace:
             info=info,
             persistent=persistent,
         )
-        if item.size >= MAX_FILE:
-            raise AppError(413, "MEDIA_LIMIT", "结果超过 256 MiB，请缩短文件或降低分辨率")
         with self.connect() as db:
             db.execute(
                 "INSERT INTO artifacts "
@@ -325,8 +343,8 @@ class MediaWorkspace:
         if path.suffix[1:].lower() not in MEDIA_TYPES or not path.is_file():
             raise AppError(422, "INVALID_MEDIA", "请选择受支持的本机媒体文件")
         stat = path.stat()
-        if stat.st_size <= 0 or stat.st_size >= MAX_FILE:
-            raise AppError(413, "MEDIA_LIMIT", "本机原文件须小于 256 MiB")
+        if stat.st_size <= 0:
+            raise AppError(422, "INVALID_MEDIA", "本机原文件为空")
         info = self.process.inspect(path)
         item = Artifact(
             artifact_id=uuid4().hex,
@@ -433,10 +451,20 @@ class MediaWorkspace:
             next_offset=next_offset if next_offset < item.size else None,
         )
 
+    def cutout_source(self, parameters: CutoutImage, owner: str) -> tuple[Artifact, Path]:
+        """Check source ownership and bounds before queueing or running cutout."""
+        if parameters.artifact_id is None:
+            raise AppError(422, "SOURCE_REQUIRED", "必须指定一张图片")
+        item, path = self.artifact(parameters.artifact_id, owner)
+        if item.info.kind != "image":
+            raise AppError(422, "MEDIA_KIND_MISMATCH", "抠图只接受 PNG、JPG 或 WebP 图片")
+        return item, path
+
     def submit(self, tool_id: str, parameters: MediaParameters) -> Job:
         owner = actor.get()
-        if self.thread:
-            if not self.thread.is_alive():
+        worker = self.thread
+        if worker:
+            if not worker.is_alive() and self.idle_worker_seconds is None:
                 raise AppError(
                     503, "MEDIA_WORKER_UNAVAILABLE", "媒体任务服务已停止，请重启 MTools 后重试"
                 )
@@ -446,7 +474,27 @@ class MediaWorkspace:
                     "MEDIA_WORKER_VERSION",
                     "检测到旧版 MTools 正在处理媒体任务，请关闭旧版 MTools 或 Codex 连接后重试",
                 )
-        if isinstance(parameters, StudioTask):
+        if isinstance(parameters, VideoSceneDetect):
+            self.video_scene_source(parameters, owner)
+            if not self.process.ffmpeg:
+                raise AppError(503, "MEDIA_UNAVAILABLE", "请安装 FFmpeg 后重新检测")
+        elif isinstance(parameters, InstallCutout):
+            if not self.cutout.environment().supported:
+                raise AppError(503, "CUTOUT_UNSUPPORTED", "当前系统不支持此抠图组件。")
+        elif isinstance(parameters, CutoutImage):
+            self.cutout.require_ready()
+            if parameters.source_path:
+                if not owner.startswith("ai:"):
+                    raise AppError(403, "AI_PATH_ONLY", "本机路径参数仅用于受信任本机 AI 调用")
+                source_item = self.register_local_source(
+                    parameters.source_path, owner, persistent=False
+                )
+                parameters = parameters.model_copy(
+                    update={"artifact_id": source_item.artifact_id, "source_path": None}
+                )
+            parameters = parameters.model_copy(update={"user_authorization": None})
+            self.cutout_source(parameters, owner)
+        elif isinstance(parameters, StudioTask):
             if parameters.artifact_id:
                 sample, _ = self.artifact(parameters.artifact_id, owner)
                 if (
@@ -503,7 +551,18 @@ class MediaWorkspace:
                     marks.append(mark)
                 parameters = parameters.model_copy(update={"watermarks": marks})
             parameters = parameters.model_copy(update={"user_authorization": None})
-        if isinstance(parameters, (VideoConcat, SpeechTranscribe, SubtitleSpeech, StudioTask)):
+        if isinstance(
+            parameters,
+            (
+                VideoConcat,
+                SpeechTranscribe,
+                SubtitleSpeech,
+                StudioTask,
+                VideoSceneDetect,
+                CutoutImage,
+                InstallCutout,
+            ),
+        ):
             pass
         elif parameters.artifact_id is None:
             raise AppError(422, "SOURCE_REQUIRED", "必须指定一个媒体源")
@@ -535,10 +594,20 @@ class MediaWorkspace:
                             "MEDIA_KIND_MISMATCH",
                             "字幕轨道须使用 SRT 或 WebVTT 文件",
                         )
-        self.quota()
+        if not isinstance(parameters, VideoSceneDetect):
+            self.quota()
         job = Job(
             job_id=uuid4().hex,
             tool_id=tool_id,
+            operation_id=(
+                "detect-scenes"
+                if isinstance(parameters, VideoSceneDetect)
+                else "cutout"
+                if isinstance(parameters, CutoutImage)
+                else "install-cutout"
+                if isinstance(parameters, InstallCutout)
+                else None
+            ),
             status="queued",
             stage="等待处理",
             created_at=timestamp(),
@@ -559,7 +628,18 @@ class MediaWorkspace:
                     time.time(),
                 ),
             )
+        if self.idle_worker_seconds is not None:
+            self.start()
         return job
+
+    def video_scene_source(self, parameters: VideoSceneDetect, owner: str) -> tuple[Artifact, Path]:
+        """Validate ownership and a usable video reference without copying it."""
+        item, source = self.artifact(parameters.artifact_id, owner)
+        if item.info.kind != "video":
+            raise AppError(422, "MEDIA_KIND_MISMATCH", "请选择视频文件")
+        if item.info.duration <= 0:
+            raise AppError(422, "INVALID_DURATION", "视频须有有效时长")
+        return item, source
 
     def prepare_task(
         self, parameters: VideoConcat | SpeechTranscribe | SubtitleSpeech, owner: str
@@ -600,11 +680,6 @@ class MediaWorkspace:
                 raise AppError(422, "MEDIA_KIND_MISMATCH", "请选择 SRT 或 WebVTT 字幕文件")
             resolved.append(MediaSource(artifact_id=item.artifact_id))
         if isinstance(parameters, VideoConcat):
-            total = sum(
-                self.artifact(str(item.artifact_id), owner)[0].info.duration for item in resolved
-            )
-            if total > 3600:
-                raise AppError(422, "MEDIA_LIMIT", "拼接总时长不能超过 1 小时")
             return parameters.model_copy(update={"sources": resolved, "user_authorization": None})
         return parameters.model_copy(
             update={
@@ -764,6 +839,7 @@ class MediaWorkspace:
                         db.execute(
                             "UPDATE jobs SET data=? WHERE id=?", (job.model_dump_json(), job.job_id)
                         )
+            last_activity = time.monotonic()
             while not self.stop.is_set():
                 self.cleanup()
                 row = None
@@ -780,20 +856,49 @@ class MediaWorkspace:
                             break
                 if row:
                     self.perform(row, job)
+                    last_activity = time.monotonic()
+                elif (
+                    self.idle_worker_seconds is not None
+                    and time.monotonic() - last_activity >= self.idle_worker_seconds
+                ):
+                    with self.lifecycle_lock:
+                        if not self.has_pending_jobs():
+                            self.release_worker()
+                            self.thread = None
+                            return
                 else:
                     self.stop.wait(0.25)
         finally:
-            if self.lock_file:
-                try:
-                    marker_path = self.root / "worker.owner"
-                    marker = marker_path.read_text("utf-8").strip().split(":")
-                    if marker == ["mtools-worker", __version__, str(os.getpid())]:
-                        marker_path.unlink(missing_ok=True)
-                except (IndexError, OSError, UnicodeError):
-                    pass
-                finally:
-                    self.lock_file.close()
-                    self.lock_file = None
+            if self.thread is threading.current_thread():
+                self.release_worker()
+
+    def release_worker(self) -> None:
+        """Release this instance's worker marker and OS lock."""
+        if self.lock_file:
+            try:
+                marker_path = self.root / "worker.owner"
+                marker = marker_path.read_text("utf-8").strip().split(":")
+                if marker == ["mtools-worker", __version__, str(os.getpid())]:
+                    marker_path.unlink(missing_ok=True)
+            except (IndexError, OSError, UnicodeError):
+                pass
+            finally:
+                self.lock_file.close()
+                self.lock_file = None
+
+    def has_pending_jobs(self) -> bool:
+        with self.connect() as db:
+            return any(
+                Job.model_validate_json(row[0]).status not in TERMINAL
+                for row in db.execute("SELECT data FROM jobs")
+            )
+
+    def drain(self) -> None:
+        """Let accepted local work finish when the window or MCP connection closes."""
+        while not self.stop.is_set() and self.thread and self.thread.is_alive():
+            if not self.has_pending_jobs():
+                break
+            self.stop.wait(0.25)
 
     def environment(self) -> MediaEnvironment:
         """同步共享调度进程保存的显卡选择，不重复执行硬件编码探测。"""
@@ -809,6 +914,7 @@ class MediaWorkspace:
         result: Artifact | None = None
         self.cancel.clear()
         finished = threading.Event()
+        disk_full = threading.Event()
 
         def monitor() -> None:
             while not finished.wait(0.1):
@@ -818,10 +924,45 @@ class MediaWorkspace:
                 ):
                     self.cancel.set()
                     return
+                if (
+                    job.operation_id != "detect-scenes"
+                    and shutil.disk_usage(self.files).free < DISK_RESERVE
+                ):
+                    disk_full.set()
+                    self.cancel.set()
+                    return
 
         watcher = threading.Thread(target=monitor, daemon=True)
         watcher.start()
         try:
+            if job.operation_id == "detect-scenes":
+                scene_parameters = VideoSceneDetect.model_validate_json(row["parameters"])
+                item, source = self.video_scene_source(scene_parameters, row["owner"])
+                result_scenes = detect_scenes(
+                    self.process, scene_parameters, source, item.info.duration, self.cancel
+                )
+                self.video_scene_source(scene_parameters, row["owner"])
+                job.video_scenes = result_scenes
+                job.status, job.stage = "succeeded", "场景检测完成"
+                return
+            if job.operation_id == "install-cutout":
+                InstallCutout.model_validate_json(row["parameters"])
+                self.cutout.install(self.cancel)
+                job.status, job.stage = "succeeded", "抠图组件已安装"
+                return
+            if job.operation_id == "cutout":
+                cutout = CutoutImage.model_validate_json(row["parameters"])
+                item, source = self.cutout_source(cutout, row["owner"])
+                output = self.file_path(uuid4().hex, "png")
+                self.reserve(output.stem)
+                self.cutout.run(source, output, self.cancel)
+                self.cutout_source(cutout, row["owner"])
+                info = self.process.inspect(output, self.cancel)
+                result = self.register_file(
+                    output, f"{Path(item.name).stem}-抠图.png", info, row["owner"]
+                )
+                job.status, job.stage, job.result = "succeeded", "抠图完成", result
+                return
             parameters = MEDIA_MODELS[job.tool_id].model_validate_json(row["parameters"])
             suffix = (
                 "wav"
@@ -867,10 +1008,9 @@ class MediaWorkspace:
                 )
                 name = f"{Path(item.name).stem}-字幕"
             elif isinstance(parameters, SubtitleSpeech):
-                text = parameters.subtitle_text
+                text: str | Path | None = parameters.subtitle_text
                 if text is None:
-                    _, source = self.artifact(str(parameters.artifact_id), row["owner"])
-                    text = source.read_text("utf-8-sig")
+                    _, text = self.artifact(str(parameters.artifact_id), row["owner"])
                 job.speech_processing = self.speech.synthesize(
                     process, parameters, text, output, self.cancel
                 )
@@ -925,7 +1065,11 @@ class MediaWorkspace:
             result = self.register_file(output, f"{name}.{suffix}", info, row["owner"])
             job.status, job.stage, job.result = "succeeded", "处理完成", result
         except AppError as exc:
-            job.status, job.stage, job.error = "failed", "处理失败", exc.message
+            job.status, job.stage, job.error = (
+                "failed",
+                "处理失败",
+                DISK_FULL if disk_full.is_set() else exc.message,
+            )
         except Exception as exc:
             if self.logger:
                 self.logger.error(
@@ -950,6 +1094,7 @@ class MediaWorkspace:
                 )
                 if current.status == "cancel_requested" or self.stop.is_set():
                     job.status = "interrupted" if self.stop.is_set() else "cancelled"
+                    job.video_scenes = None
                     job.stage, job.error, job.result = (
                         ("处理已中断" if self.stop.is_set() else "已取消"),
                         None,
